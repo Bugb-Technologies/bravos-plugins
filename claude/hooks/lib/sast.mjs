@@ -2,6 +2,8 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
+import { intendedFor } from './intended.mjs';
+import { allRecords } from './records.mjs';
 import { status as licenceStatus } from './licence.mjs';
 
 export const REPORT_SCHEMA = 'bravos.analyze-report/v1';
@@ -84,6 +86,14 @@ export function readSast(root, env = process.env) {
   };
 }
 
+// @comment -- "Whether an adopted record's Not a bug item says a finding is the product: its file and weakness against the records (hooks/lib/intended.mjs), by the CWEs the analyzer gave it, else its rule and vulnerability names. A by-design finding is labelled, never dropped."
+export function findingByDesign(records, f) {
+  if (!records.length || typeof f?.file !== 'string') return null;
+  const cwes = [...new Set([f.cwe, ...(Array.isArray(f.cwes) ? f.cwes : []), ...(Array.isArray(f.guardlink_join?.finding_cwes) ? f.guardlink_join.finding_cwes : [])].flatMap((r) => [...String(r ?? '').matchAll(/CWE-?(\d{1,5})/gi)].map((m) => Number(m[1]))))];
+  const m = intendedFor(records, { file: f.file, line: f.line ?? null, cwes, names: `${f.rule_id ?? ''} ${f.vuln_type ?? ''} ${f.title ?? ''}` }).matches[0];
+  return m ? { record: m.record, item: m.item, actor: m.actor, guard: `${m.guard.file}:${m.guard.line}`, label: `by design per ${m.record} ${m.item}` } : null;
+}
+
 const where = (f) => ({
   rule: f?.rule_id ?? null,
   title: f?.title ?? null,
@@ -102,11 +112,18 @@ export function sastCandidates(root, { all = false } = {}) {
   if (!run) return null;
   const live = arr(run.report.findings).filter((f) => !f?.suppressed && (all || f?.reachable === true || isSecret(f)));
   const out = { schema: CANDIDATES_SCHEMA, run: run.name, sha: run.meta?.sha ?? null, joined: [], unjoined: [], dependencies: [], secrets: [] };
+  let records = [];
+  try {
+    records = allRecords(root);
+  } catch {
+    records = [];
+  }
   for (const f of live) {
+    const byDesign = findingByDesign(records, f);
     if (isSecret(f)) out.secrets.push({ rule: f?.rule_id ?? null, file: f?.file ?? null, line: f?.line ?? null, inHistory: !!f?.secret_in_history });
-    else if (isDep(f)) out.dependencies.push({ ...where(f), manifests: arr(f?.dep_manifests), devOnly: !!f?.dep_dev_only, vulnerableFunctionReached: f?.vulnerable_function_reachability ?? null });
-    else if (joined(f)) out.joined.push({ ...where(f), claimState: f.guardlink_join, confirmed: !!f?.guardlink_confirmed, accepted: !!f?.guardlink_accepted });
-    else out.unjoined.push(where(f));
+    else if (isDep(f)) out.dependencies.push({ ...where(f), manifests: arr(f?.dep_manifests), devOnly: !!f?.dep_dev_only, vulnerableFunctionReached: f?.vulnerable_function_reachability ?? null, byDesign });
+    else if (joined(f)) out.joined.push({ ...where(f), claimState: f.guardlink_join, confirmed: !!f?.guardlink_confirmed, accepted: !!f?.guardlink_accepted, byDesign });
+    else out.unjoined.push({ ...where(f), byDesign });
   }
   return out;
 }
