@@ -115,7 +115,9 @@ export function sastCandidates(root, { all = false } = {}) {
 export function claimLabel(cs) {
   if (cs == null) return 'claim';
   if (typeof cs !== 'object') return String(cs);
-  const what = cs.asset && cs.threat ? `#${cs.asset} → #${cs.threat}` : cs.threat ? `#${cs.threat}` : 'claim';
+  // The analyzer's ids may already carry their '#' (current reports do): never print it twice.
+  const id = (v) => `#${String(v).replace(/^#+/, '')}`;
+  const what = cs.asset && cs.threat ? `${id(cs.asset)} → ${id(cs.threat)}` : cs.threat ? id(cs.threat) : 'claim';
   return cs.declared_at ? `${what} at ${cs.declared_at}` : what;
 }
 
