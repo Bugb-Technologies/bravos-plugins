@@ -165,6 +165,59 @@ export function guardDecision({ root, toolInput, state, records }) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Before a shell command: entitlement decisions are a person's
+// ---------------------------------------------------------------------------------------------
+
+const ENTITLE = /\bguardlink(?:\.js)?\b[^;&|\n]*?\bentitle\b([^;&|\n]*)/i;
+export const ENTITLEMENT_LEDGER = '.guardlink/entitlement-proposals.json';
+const LEDGER_NAME = /entitlement-proposals\.json/i;
+// A decision anywhere in a command, whatever names the binary before it ($G entitle --accept, npx guardlink …).
+const DECISION = /\bentitle\b[\s\S]*?--(?:accept|reject|defer)\b/i;
+// The only shell uses of the ledger an agent keeps: reading it. Each part of a command that names it must be one of these, with no redirect.
+const LEDGER_READS = [/^(?:cat|head|tail|less|more|wc|jq)\b/, /^git\s+(?:diff|log|show|blame)\b/, /^(?:npx\s+)?guardlink(?:\.js)?\s+entitle\b.*--(?:list|propose)\b/];
+// The fields a shell tool carries its command in, across the agents (Bash, Shell, run_command, exec): never an edit's text.
+const COMMAND_KEYS = /^(?:command|cmd|commandline|command_line|script|argv|args)$/i;
+const REFUSED = "Bravos stopped this: accepting, rejecting or deferring an entitlement (@entitles) is a person's decision, never an agent's, and its ledger (.guardlink/entitlement-proposals.json) is written only by guardlink entitle. Leave the proposal (bravos records entitle, or guardlink entitle --propose) and tell the person: they accept it on bravos review records, or at their own terminal with guardlink entitle --accept <id>. Reading the ledger (cat, jq, git diff or log) stays open.";
+
+/** A command split into its parts at ; && || | and newlines (quotes are not honoured, which only ever splits more). */
+const parts = (t) => t.split(/\|\||&&|[;|\n]/).map((x) => x.trim()).filter(Boolean);
+
+// A patch git apply or git am would apply, read from the repository (its path arguments, or the file fed on stdin), to see whether it changes the ledger. Unreadable patches are not judged here: the code owner's review is the control that remains.
+function patchTouchesLedger(root, part) {
+  const m = /^git\s+(?:apply|am)\b(.*)$/i.exec(part);
+  if (!m || !root) return false;
+  const args = m[1].split(/\s+/).filter((x) => x && !x.startsWith('-'));
+  const fed = /<\s*(\S+)/.exec(part)?.[1];
+  for (const f of [...args.filter((x) => x !== '<' && !x.startsWith('<')), ...(fed ? [fed] : [])]) {
+    const rel = isAbsolute(f) ? f : join(root, f);
+    try {
+      if (statSync(rel).isFile() && statSync(rel).size <= MAX_BYTES && LEDGER_NAME.test(readFileSync(rel, 'utf8'))) return true;
+    } catch {
+      /* not a readable patch */
+    }
+  }
+  return false;
+}
+
+// @comment -- "Whether a tool call an agent is about to make decides an entitlement or writes its ledger. Shell: entitle with --accept, --reject or --defer anywhere in the command (so $G entitle --accept is caught); guardlink entitle with no --propose and no --list (its interactive review); any part of the command that names the ledger and is not a plain read (cat, head, tail, less, jq, wc without a redirect; git diff, log, show, blame; guardlink entitle --list or --propose), which covers python -c open(…,'w'), git checkout or restore of it, tee and redirects; and git apply or am of a patch file that changes it. Edit tools: any edit touching the ledger (with root, its files read the way the edit guard reads them). Only a shell tool's command fields are read (an argv array joined), so an edit whose text mentions the command is not refused. A script file, an encoded command or a directory-wide checkout can still get past: the code owner's review of the ledger is the control that remains. Returns the refusal, or null."
+// @mitigates #records against #governance-forgery using #person-only-entitlement -- "an agent cannot write the acceptance an @entitles rests on through its tools: guardlink entitle decisions, and every shell use of the entitlement ledger but a read, are refused; the code owner's review of the ledger is the proof that remains"
+export function entitleRefusal(toolInput, root = null) {
+  if (!toolInput || typeof toolInput !== 'object') return null;
+  if (root && touchedFiles(root, realInput(toolInput)).includes(ENTITLEMENT_LEDGER)) return REFUSED;
+  const texts = Object.entries(toolInput).filter(([k]) => COMMAND_KEYS.test(k)).flatMap(([, v]) => (typeof v === 'string' ? [v] : Array.isArray(v) && v.every((x) => typeof x === 'string') ? [v.join(' ')] : []));
+  for (const t of texts) {
+    if (DECISION.test(t)) return REFUSED;
+    const m = ENTITLE.exec(t);
+    if (m && !/--(?:propose|list)\b/i.test(m[1])) return REFUSED;
+    for (const part of parts(t)) {
+      if (LEDGER_NAME.test(part) && (/>/.test(part) || !LEDGER_READS.some((r) => r.test(part)))) return REFUSED;
+      if (patchTouchesLedger(root, part)) return REFUSED;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
 // After an edit
 // ---------------------------------------------------------------------------------------------
 

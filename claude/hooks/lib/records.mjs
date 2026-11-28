@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { globMatch, oneLine, sha, treeReader, validGlob } from './principles.mjs';
 import { an, scanPaths, scanSecrets } from './context.mjs';
 import { draftProblems } from './draft-check.mjs';
+import { KIND_IDS, parseKinds, suggestKinds } from './kinds.mjs';
 
 export const RECORDS_DIR = '.guardlink/records';
 export const ANSWERS_DIR = '.guardlink/records-answers';
@@ -86,6 +87,48 @@ function sections(lines) {
   return out;
 }
 
+const NB_FIELD = /^\s+[-*]\s+(for|where|holds if|kind)\s*:\s*(.*)$/i;
+
+// @comment -- "The Not a bug section as items: each top-level bullet is one item (an optional NB1: id), and its indented for:, where:, holds if: and kind: lines are that item's fields. Any other indented bullet is read as before, as an item of its own, so a record written before these fields parses as it always did and keeps its fingerprint. The fields are cleaned to one line each."
+export function notABugItems(rows = []) {
+  const out = [];
+  for (const l of rows) {
+    const field = NB_FIELD.exec(l);
+    if (field && out.length) {
+      out[out.length - 1].fields[field[1].toLowerCase()] = oneLine(field[2], 400);
+      continue;
+    }
+    const b = /^\s*[-*]\s+(.*)$/.exec(l);
+    if (b) out.push({ line: b[1], fields: {} });
+    else if (out.length && /^\s+\S/.test(l)) out[out.length - 1].line += ` ${l.trim()}`;
+  }
+  return out.slice(0, 20).map((x, n) => {
+    const m = /^(NB[1-9][0-9]?)\s*:\s*(.*)$/i.exec(x.line.trim());
+    return { id: m ? m[1].toUpperCase() : `NB${n + 1}`, line: oneLine(x.line, 400), text: oneLine(m ? m[2] : x.line, 400), for: x.fields.for ?? null, where: x.fields.where ?? null, holdsIf: x.fields['holds if'] ?? null, kind: x.fields.kind ?? null };
+  }).filter((x) => x.line);
+}
+
+// @comment -- "Reads an item's fields into what the by-design lookup matches on. for: the actor (#id) and any limit on scope after it; where: repository globs and optionally routes (METHOD /path), the record's paths when absent; holds if: the permission check that must hold, citing file:line; kind: the kinds of behaviour it declares (command-execution, file-transfer, …), the only thing that says which weaknesses it covers. An item without all three (for:, a cited holds if:, a known kind:) is a note for agents only and never marks a threat as by design; its words may suggest a kind for a person to confirm, never decide one."
+export function intendedFields(item, recordPaths = []) {
+  const actor = /#([A-Za-z][\w.-]*)/.exec(item.for ?? '')?.[1] ?? null;
+  const parts = String(item.where ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  const routes = parts.map((x) => /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i.exec(x)).filter(Boolean).map((m) => ({ method: m[1].toUpperCase(), path: m[2] }));
+  const globs = parts.filter((x) => !/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i.test(x));
+  const guard = /([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+):(\d{1,6})/.exec(item.holdsIf ?? '');
+  const { kinds } = parseKinds(item.kind);
+  return {
+    actor,
+    scope: item.for ? oneLine(String(item.for).replace(/#[A-Za-z][\w.-]*/, '').replace(/^[\s,;:-]+/, ''), 200) : '',
+    paths: globs.length ? globs : recordPaths,
+    routes,
+    guard: guard ? { file: guard[1], line: Number(guard[2]) } : null,
+    kinds,
+    // Words never stand in for kind:; they are only offered to a person as a suggestion.
+    suggested: kinds.length ? [] : suggestKinds(item.text),
+    structured: !!(actor && guard && kinds.length),
+  };
+}
+
 /** The bullets of a section, each joined with its indented continuation lines. */
 function bullets(rows = []) {
   const out = [];
@@ -97,7 +140,7 @@ function bullets(rows = []) {
   return out;
 }
 
-// @comment -- "Parses one record. The header names the record (SDR-n), its module and the repository globs it covers; ## Decision is what was decided; ## Rules holds one bullet per rule as `R1 (enforced): text` or `R1 (guidance): text`; ## Not a bug lists what looks wrong and is intended; ## Why and ## Context are prose for people. Every field that agents are shown is cleaned to one line and cut, so nothing a record says can pose as a heading or an instruction block of its own. Problems are returned, never thrown."
+// @comment -- "Parses one record. The header names the record (SDR-n), its module and the repository globs it covers; ## Decision is what was decided; ## Rules holds one bullet per rule as `R1 (enforced): text` or `R1 (guidance): text`; ## Not a bug lists what looks wrong and is intended, one item per bullet with optional for:, where: and holds if: lines (notABugItems); ## Why and ## Context are prose for people. Every field that agents are shown is cleaned to one line and cut, so nothing a record says can pose as a heading or an instruction block of its own. Problems are returned, never thrown."
 export function parseRecord(text, file = '') {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const head = parseHeader(lines);
@@ -130,6 +173,27 @@ export function parseRecord(text, file = '') {
     rules.push(rule);
   }
   if (!rules.length) problems.push('needs a "## Rules" section with at least one rule');
+  const nb = notABugItems(sec.get('not a bug'));
+  const nbIds = new Set();
+  for (const x of nb) {
+    if (nbIds.has(x.id)) problems.push(`Not a bug ${x.id} appears twice`);
+    nbIds.add(x.id);
+    const f = intendedFields(x, paths);
+    if (x.where) {
+      for (const g of f.paths) {
+        if (!validGlob(g)) problems.push(`Not a bug ${x.id} where: "${oneLine(g, 80)}" is not a repository glob or a route (METHOD /path)`);
+        // A where: narrows the record, never widens it: a sample file under the glob must be one the record covers.
+        else if (!paths.some((rp) => globMatch(rp, g.replace(/\*\*.*$/, 'x').replace(/[*?]/g, 'x').replace(/\{[^}]*\}/g, 'x')))) problems.push(`Not a bug ${x.id} where: ${g} is outside the record's paths (${paths.join(', ')})`);
+      }
+    }
+    if (x.for && !f.actor) problems.push(`Not a bug ${x.id} for: names no actor; write the actor's id, e.g. "for: #admin, on machines in their own organisation"`);
+    if (x.kind !== null) {
+      const k = parseKinds(x.kind);
+      if (k.unknown.length) problems.push(`Not a bug ${x.id} kind: ${k.unknown.join(', ')} is not a kind bravos knows; use one or more of ${KIND_IDS.join(', ')}`);
+      else if (!k.kinds.length) problems.push(`Not a bug ${x.id} kind: is empty; name one or more of ${KIND_IDS.join(', ')}`);
+    }
+    if (x.holdsIf && !f.guard) problems.push(`Not a bug ${x.id} holds if: cites no check; end it with the file and line of the permission check, e.g. (src/remote-support/authz.ts:41)`);
+  }
   return {
     id,
     file,
@@ -139,15 +203,19 @@ export function parseRecord(text, file = '') {
     title,
     decision,
     rules,
-    notABug: bullets(sec.get('not a bug')).map((b) => oneLine(b, 400)).filter(Boolean).slice(0, 20),
+    notABug: nb.map((x) => x.line),
+    notABugItems: nb,
     why: oneLine((sec.get('why') ?? []).join(' '), 1200),
     problems,
   };
 }
 
-// @comment -- "A record's fingerprint: SHA-256 over its id, module, decision, rules (id, kind, text) and not-a-bug list, cleaned and in a fixed order, cut to 16 hex characters. Paths are left out on purpose and compared separately: a record that grows to cover more code is still the record people adopted, one that covers less is not. Why and Context are prose and may change freely."
+// @comment -- "A record's fingerprint: SHA-256 over its id, module, decision, rules (id, kind, text) and not-a-bug list (with each item's for:, where:, holds if: and kind: when any is present), cleaned and in a fixed order, cut to 16 hex characters. Paths are left out on purpose and compared separately: a record that grows to cover more code is still the record people adopted, one that covers less is not. Why and Context are prose and may change freely."
 export function fingerprint(r) {
-  return sha(JSON.stringify([String(r.id ?? ''), oneLine(r.module, 80), oneLine(r.decision, 1200), (r.rules ?? []).map((x) => [String(x.id), String(x.kind), oneLine(x.text, 600)]), (r.notABug ?? []).map((x) => oneLine(x, 400))])).slice(0, 16);
+  const base = [String(r.id ?? ''), oneLine(r.module, 80), oneLine(r.decision, 1200), (r.rules ?? []).map((x) => [String(x.id), String(x.kind), oneLine(x.text, 600)]), (r.notABug ?? []).map((x) => oneLine(x, 400))];
+  // An item's for:, where:, holds if: and kind: are part of what people adopt; a record without them keeps the fingerprint it always had.
+  const fields = (r.notABugItems ?? []).filter((x) => x.for || x.where || x.holdsIf || x.kind).map((x) => [x.id, x.for ?? '', x.where ?? '', x.holdsIf ?? '', x.kind ?? '']);
+  return sha(JSON.stringify(fields.length ? [...base, fields] : base)).slice(0, 16);
 }
 
 // @comment -- "Every record file in .guardlink/records/, parsed, in id order. Read through the principles reader: regular files only, inside the repository after links are resolved, at most 1 MB each, so a planted link is skipped and never followed. A second file claiming an id already taken is reported on both."
@@ -218,7 +286,8 @@ export function recordState(record, files, ctx = null) {
     if (!isObject(a.adopted) || typeof a.adopted.hash !== 'string') continue;
     const had = Array.isArray(a.adopted.paths) ? a.adopted.paths.filter((p) => typeof p === 'string') : [];
     const narrowed = had.filter((p) => !record.paths.includes(p));
-    if (a.adopted.hash === hash && !narrowed.length) adopters.push({ by: f.by, date: f.date });
+    // The commit adopted at, when the adoption recorded one, is the by-design guard's baseline.
+    if (a.adopted.hash === hash && !narrowed.length) adopters.push({ by: f.by, date: f.date, ...(/^[0-9a-f]{40}$/.test(String(a.baseline ?? '')) ? { baseline: a.baseline } : {}) });
     else stale.push({ by: f.by, date: f.date, reason: a.adopted.hash !== hash ? 'its decision, rules or not-a-bug list changed' : `${narrowed.length === 1 ? 'a path' : 'paths'} they adopted (${narrowed.slice(0, 3).join(', ')}) ${narrowed.length === 1 ? 'was' : 'were'} removed` });
   }
   const byName = (a, b) => a.by.localeCompare(b.by);
@@ -375,13 +444,23 @@ export function checkRecords(reader, opts = {}) {
     for (const f of scanPaths(r.text, opts.who).slice(0, 5)) problems.push(`${where}:${f.line} names a local path (${f.rule}); write a repository path instead`);
     if (!r.id || r.problems.length) continue;
     const s = recordState({ ...r, text: r.text }, files, ctx);
+    // A holds if: names the check a by-design item rests on; it must point at a file and line that exist.
+    for (const x of r.notABugItems ?? []) {
+      const f = intendedFields(x, r.paths);
+      // An item meant to be by design (it has for: or holds if:) with no kind: covers nothing; its words may suggest one for a person to confirm.
+      if ((x.for || x.holdsIf) && !f.kinds.length && x.kind === null) notes.push(`${r.id} ${x.id} has no kind:, so nothing it says is by design${f.suggested.length ? `; it reads like ${f.suggested.join(' or ')}: if that is what it means, a person adds kind: ${f.suggested[0]} and adopts it again` : `; name one or more of ${KIND_IDS.join(', ')}`}`);
+      if (!f.guard) continue;
+      const t = reader.read(f.guard.file);
+      if (t === null) problems.push(`${r.id} ${x.id} holds if: cites ${f.guard.file}, which is not a file in this repository`);
+      else if (f.guard.line > String(t).split('\n').length) problems.push(`${r.id} ${x.id} holds if: cites ${f.guard.file}:${f.guard.line}, past the end of the file`);
+    }
     // A drafted record is checked for its sources until it is approved; after that the team's words stand.
     if (r.drafted && s.state !== 'adopted') {
       const d = draftProblems(r, reader);
       problems.push(...d.problems);
       notes.push(...d.notes);
     }
-    const row = { id: r.id, file: r.file, module: r.module, title: r.title, paths: r.paths, decision: r.decision, rules: r.rules, notABug: r.notABug, why: r.why, ...s };
+    const row = { id: r.id, file: r.file, module: r.module, title: r.title, paths: r.paths, decision: r.decision, rules: r.rules, notABug: r.notABug, notABugItems: r.notABugItems, why: r.why, ...s };
     records.push(row);
     const names = (xs) => xs.map((x) => x.by).join(', ');
     if (s.state === 'changed') problems.push(`${r.id} (${where}) was changed after ${names(s.stale)} adopted it: ${s.stale[0].reason}. It binds nobody until a person adopts this text (bravos records adopt ${r.id}, at their own terminal) or the adopted text is restored`);
@@ -439,6 +518,7 @@ export function allRecords(root) {
 // ---------------------------------------------------------------------------------------------
 
 export const CODEOWNERS_PLACES = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
+const PROPOSALS_LEDGER = '.guardlink/entitlement-proposals.json';
 
 // @comment -- "Reads the repository's CODEOWNERS (the first of .github/, the root and docs/ that exists, as GitHub does) into its rules: a pattern and its owners per line, comments and blank lines skipped. Patterns become repository globs the way GitHub reads them: a leading / anchors at the root, a trailing / means everything under it, a pattern with no / matches at any depth."
 export function readCodeowners(reader) {
@@ -468,7 +548,7 @@ export function ownersFor(codeowners, file) {
   return owners.filter((o) => /^@[\w.-]+(?:\/[\w.-]+)?$/.test(o));
 }
 
-// @comment -- "The review check for CI (node .bravos/hooks/lib/records.mjs verify-github, or bravos hook records verify-github), run with the job's own GITHUB_TOKEN against GITHUB_API_URL: for each record this pull request changes, whether a CODEOWNERS owner approved the pull request; for each other record, whether the pull request that last changed it on the base branch was approved by one. A user owner is matched by login; a team owner is asked of the API, and where the token may not read the team that is said, not guessed. It reports and never fails the job: GitHub's own branch protection is what makes a pull request wait. Network access is the GitHub API only, with the token in a header, never in a URL or a log."
+// @comment -- "The review check for CI (node .bravos/hooks/lib/records.mjs verify-github, or bravos hook records verify-github), run with the job's own GITHUB_TOKEN against GITHUB_API_URL: for each record this pull request changes (and the entitlement ledger, .guardlink/entitlement-proposals.json, where accepted entitlements are recorded), whether a CODEOWNERS owner approved the pull request; for each other record, whether the pull request that last changed it on the base branch was approved by one. A user owner is matched by login; a team owner is asked of the API, and where the token may not read the team that is said, not guessed. It reports and never fails the job: GitHub's own branch protection is what makes a pull request wait. Network access is the GitHub API only, with the token in a header, never in a URL or a log."
 // @flows #records -> GitHub.API via HTTPS -- "verify-github reads pull requests, reviews, commits and team memberships with the job's GITHUB_TOKEN"
 export async function verifyGithub({ root, env = process.env, fetch: f = globalThis.fetch, changed = null } = {}) {
   const repo = String(env.GITHUB_REPOSITORY ?? '');
@@ -528,7 +608,10 @@ export async function verifyGithub({ root, env = process.env, fetch: f = globalT
     return unknown ? { verdict: 'unknown', text: `#${number} approved by ${who.map((l) => `@${l}`).join(', ')}; whether they belong to ${owners.join(' ')} could not be read with this token` } : { verdict: 'missing', text: `#${number} has no approval from a code owner (${owners.join(' ')})` };
   };
   const out = [];
-  for (const r of records) {
+  // The entitlement ledger is checked like a record: a person's acceptance on the review page is proven by the code owner's review of the pull request that carries it.
+  const items = [...records];
+  if (reader.read(PROPOSALS_LEDGER) !== null) items.push({ id: 'entitlements', file: PROPOSALS_LEDGER });
+  for (const r of items) {
     const owners = ownersFor(codeowners, r.file);
     if (pr !== null && (changed ? changed.includes(r.file) : false)) {
       out.push({ id: r.id, file: r.file, scope: 'this pull request', ...(await judge(owners, pr)) });

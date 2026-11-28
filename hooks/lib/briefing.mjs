@@ -8,6 +8,7 @@ import { adoptedPrinciples } from './principles.mjs';
 import { draftQueue } from './drafts.mjs';
 import { ledgerBrief } from './ledger.mjs';
 import { allRecords } from './records.mjs';
+import { byDesignItems, byDesignLine, sameClaim as sameDesignClaim } from './by-design.mjs';
 import { legacySkills, legacySkillsLine } from './legacy-skills.mjs';
 import { deadHooksLine, deadUserHooks } from './dead-hooks.mjs';
 import { THEMES } from './palette.mjs';
@@ -52,7 +53,7 @@ function claimLine(c) {
 }
 
 /** Always returns a line: an unreadable ci prints "unknown", never zeros. */
-function exposuresLine(g) {
+function exposuresLine(g, designed = []) {
   const ci = g.ci;
   let line;
   if (!ci) {
@@ -61,8 +62,11 @@ function exposuresLine(g) {
     const s = ci.summary ?? {};
     const list = arr(ci.exposures);
     const by = s.by_severity ?? Object.fromEntries(SEVERITIES.map((k) => [k, list.filter((e) => e?.severity === k).length]));
-    const total = typeof s.exposures === 'number' ? s.exposures : list.length;
-    line = `Open exposures: ${total} (${SEVERITIES.map((k) => `${k} ${num(by[k])}`).join(', ')})`;
+    // By-design items are the product, not vulnerabilities: they leave the counts (and are listed in their own line).
+    const out = list.filter((e) => arr(designed).some((x) => sameDesignClaim(x, e)));
+    const total = Math.max(0, (typeof s.exposures === 'number' ? s.exposures : list.length) - out.length);
+    const less = (k) => Math.max(0, num(by[k]) - out.filter((e) => e?.severity === k).length);
+    line = `Open exposures: ${total} (${SEVERITIES.map((k) => `${k} ${less(k)}`).join(', ')})${out.length ? ` · ${out.length} by design, not counted` : ''}`;
     if (s.coverage) {
       const c = s.coverage;
       line += ` · coverage ${num(c.percent)}% (${num(c.annotated_files)}/${num(c.source_files)} files)`;
@@ -162,6 +166,29 @@ export function principlesLine(p) {
 }
 
 // @comment -- "The security decision records as the briefing needs them: the adopted ones by id and module, and how many are drafts or were changed after adoption (those bind nobody). Only records that parse count, and a record's own text never reaches the briefing: the module name is cleaned to one short line."
+// @comment -- "The open exposures an adopted record makes by design, for the briefing: guardlink ci's exposures through the same lookup the dashboard and the gate use, with each guard's expiry read from git. None without records or without ci; never throws."
+export function readByDesign(root, guardlink) {
+  try {
+    const list = arr(guardlink?.ci?.exposures);
+    if (!list.length) return [];
+    const first = byDesignItems(root, list, []).items;
+    if (!first.length) return [];
+    // Only with by-design items: the ledger says whether each guard was shown to hold, which decides what to test next.
+    const led = runJson('guardlink', ['hypothesis', 'list', '--json'], { cwd: root });
+    return led.ok && Array.isArray(led.json?.records) ? byDesignItems(root, list, led.json.records).items : first;
+  } catch {
+    return [];
+  }
+}
+
+// @comment -- "The briefing's By design line: how many open exposures are the product per an adopted record, left out of the counts above, and up to three of them with the record item, the entitlement and the guard (and 'guard changed: retest due' when the code at its check moved since adoption, which puts it back in testing). Never a vulnerability; the agent tests the guard, not the feature."
+export function byDesignBriefLine(items) {
+  if (!arr(items).length) return null;
+  const shown = items.slice(0, 3).map((x) => `  - ${byDesignLine(x)}`);
+  const due = items.filter((x) => x.guardChanged).length;
+  return [`By design (${items.length}, left out of the counts above): open exposures an adopted record says are the product, not vulnerabilities.${due ? ` ${due} with a guard changed since adoption: retest it against attackers (bravos records pack).` : ' Test the guard against attackers, never the feature (bravos records pack).'}`, ...shown, ...(items.length > 3 ? [`  … and ${items.length - 3} more (bravos records by-design)`] : [])].join('\n');
+}
+
 export function readRecordsBrief(root) {
   const all = allRecords(root);
   let ledger = { exists: false };
@@ -307,7 +334,7 @@ export function buildBriefing(inputs) {
   // A stale checkout qualifies everything below it, so it comes first.
   const staleText = staleLine(i.stale, { branch: i.branch, base: i.base });
   if (staleText) head.push(staleText);
-  head.push(exposuresLine(g));
+  head.push(exposuresLine(g, i.byDesign));
   // The plan the skills and the lines below refer to ("see Plan above"): which tier this machine is on.
   // A licence record missing a field must never cost the person their briefing, so a line that cannot be built is left out.
   if (i.licence && typeof i.licence === 'object' && i.licence.state) {
@@ -324,15 +351,18 @@ export function buildBriefing(inputs) {
   if (strandedText) head.push(strandedText);
 
   // Truncatable sections: { header, items }; the cap drops tickets first, then stale, FIX NOW, next.
-  const confirmed = arr(g.ci?.confirmed).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
+  const designed = (c) => arr(i.byDesign).some((x) => sameDesignClaim(x, c));
+  const confirmed = arr(g.ci?.confirmed).filter((c) => !designed(c)).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
   const fix = { header: `FIX NOW — confirmed exploitable (${confirmed.length}):`, items: confirmed.slice(0, 5).map((c) => `  - ${claimLine(c)}`) };
   if (confirmed.length > 5) fix.items.push(`  … and ${confirmed.length - 5} more`);
   if (confirmed.length === 0) fix.items = [];
 
-  const queue = arr(g.next?.queue).slice(0, 3);
+  // A by-design item whose guard is not yet shown to hold is the next test: its guard, against attackers, never the feature.
+  const guards = arr(i.byDesign).filter((x) => x.guardVerdict !== 'held' && x.guardVerdict !== 'broken').map((x) => `[guard ${x.guardVerdict}] ${x.record} ${x.item}: test the guard at ${x.guard.file}:${x.guard.line} against attackers (bravos records pack ${x.file}:${x.line} --threat ${String(x.threat).replace(/^#/, '')})`);
+  const queue = arr(g.next?.queue).filter((q) => !designed(q)).slice(0, Math.max(0, 3 - guards.length));
   const next = {
     header: 'Next to test or fix (guardlink hypothesis next):',
-    items: queue.map((q, n) => `  ${n + 1}. [${q.state}] ${claimLine(q)}`),
+    items: [...guards.slice(0, 3), ...queue.map((q) => `[${q.state}] ${claimLine(q)}`)].map((t, n) => `  ${n + 1}. ${t}`),
   };
 
   const changed = new Set(arr(i.changedFiles));
@@ -361,6 +391,8 @@ export function buildBriefing(inputs) {
   if (principles) tail.push(principles);
   const records = recordsLine(i.records);
   if (records) tail.push(records);
+  const designedLine = byDesignBriefLine(i.byDesign);
+  if (designedLine) tail.push(designedLine);
   const ledger = ledgerLine(i.records?.ledger, i.prefs);
   if (ledger) tail.push(ledger);
   // The person's standing answer about commits, when they gave one (hooks/lib/prefs.mjs).
@@ -695,6 +727,7 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
     context: readContext(root),
     principles: readPrinciples(root),
     records: readRecordsBrief(root),
+    byDesign: readByDesign(root, guardlink),
     drafts: readDraftsBrief(root),
     // The background drafting pass is off for this run (BRAVOS_AUTO_DRAFT=off) or in CI.
     autoDraft: env.BRAVOS_AUTO_DRAFT !== 'off' && !env.CI && !env.GITHUB_ACTIONS,
