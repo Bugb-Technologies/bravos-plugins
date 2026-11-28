@@ -1,8 +1,8 @@
-# Operator guidance for cxg (this repository)
+# Operator guidance for probes (this repository)
 
-Copy to `.guardlink/operator-guidance.md`, fill in each section from what the code actually does,
-and pass it to `cxg pentest run --skills-file .guardlink/operator-guidance.md`. cxg appends it to
-its template-generation prompt (12k characters at most), so keep it factual and short.
+Copy to `.guardlink/operator-guidance.md` and fill in each section from what the code actually does.
+The agent reads it before writing each JavaScript probe that `cxg scan` runs, so keep it factual and
+short. cxg never generates probes for this repository.
 
 ## Framework and routing
 <!-- e.g. Express 4 with routers mounted in src/server.ts; Next.js app router under app/api -->

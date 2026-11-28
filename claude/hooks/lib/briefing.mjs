@@ -1,12 +1,25 @@
 // @comment -- "Pure text builder for the session-start briefing, collect() which gathers its read-only guardlink, git and gh facts concurrently under a shared deadline (and renews a signed-in machine's device licence when it is due, through refresh.mjs — the one write it makes, to $BRAVOS_HOME only), and the runJson/runJsonAsync spawn wrappers; dependency-free so it can be copied verbatim into target repos."
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
+import { contextGate, readContext } from './context.mjs';
+import { adoptedPrinciples } from './principles.mjs';
+import { draftQueue } from './drafts.mjs';
+import { ledgerBrief } from './ledger.mjs';
+import { allRecords } from './records.mjs';
+import { legacySkills, legacySkillsLine } from './legacy-skills.mjs';
+import { deadHooksLine, deadUserHooks } from './dead-hooks.mjs';
+import { THEMES } from './palette.mjs';
+import { commitsLine, commonDirFrom, readHandoff, readPrefs } from './prefs.mjs';
+import { cliVersion, newer, readUpdate, updateLine } from './update-check.mjs';
+import { cxgPathLine, findTool } from './tool-path.mjs';
 import { readProving } from './proving.mjs';
-import { planLine, status as licenceStatus } from './licence.mjs';
-import { refreshIfDue } from './refresh.mjs';
+import { planLabel, planLine, status as licenceStatus } from './licence.mjs';
+import { readLicenceNote, refreshIfDue } from './refresh.mjs';
+import { gitStaleness, staleLine, staleness, strandedBranches, strandedLine } from './resync.mjs';
 import { readSast, sastAvailable, sastLine } from './sast.mjs';
-import { readSetup, setupLine } from './setup.mjs';
+import { hooksLocked, readSetup, setupLine, TRIAL } from './setup.mjs';
 import { memberCounts, readWorkspace, workspaceLines } from './workspace.mjs';
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
@@ -65,6 +78,40 @@ function exposuresLine(g) {
   return line;
 }
 
+// @comment -- "Reads annotation_mode from .guardlink/config.json: 'external' (sidecars), 'inline', or null when the file is missing, unreadable or names neither; read-only."
+export function readAnnotationMode(root) {
+  try {
+    const mode = JSON.parse(readFileSync(join(root, '.guardlink', 'config.json'), 'utf8'))?.annotation_mode;
+    return mode === 'external' || mode === 'inline' ? mode : null;
+  } catch {
+    return null;
+  }
+}
+
+// @comment -- "Reads .bravos/dashboard/meta.json, which bravos dashboard writes beside the page it saves: when the page was built and from which commit. null when no page was saved here or the record is unreadable; the commit is returned only when it is a plain hex id, since it is handed to git. Read-only."
+export function readDashboard(root) {
+  try {
+    const m = JSON.parse(readFileSync(join(root, '.bravos', 'dashboard', 'meta.json'), 'utf8'));
+    const at = Date.parse(m?.generatedAt);
+    if (!Number.isFinite(at)) return null;
+    return { generatedAt: at, commit: typeof m.commit === 'string' && /^[0-9a-f]{7,40}$/.test(m.commit) ? m.commit : null };
+  } catch {
+    return null;
+  }
+}
+
+// @comment -- "One briefing line about the saved dashboard, so the agent never sends the person to an old page: out of date when commits have landed since it was built or it is more than half a day old, with the one command that rebuilds it (and, on the Team plan, the code graph it draws from). Pure."
+export function dashboardLine(d, now = Date.now()) {
+  if (!d || !Number.isFinite(d.generatedAt)) return null;
+  const minutes = Math.max(0, Math.round((now - d.generatedAt) / 60000));
+  const age = minutes < 2 ? 'just now' : minutes < 90 ? `${minutes} minutes ago` : minutes < 36 * 60 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
+  const behind = num(d.behind);
+  if (behind > 0 || minutes > 12 * 60) {
+    return `Dashboard: the saved page is out of date (built ${age}${behind > 0 ? `, ${behind} commit${behind === 1 ? '' : 's'} behind` : ''}) — never send the person to it as it is; \`bravos dashboard\` rebuilds it from the code as it stands`;
+  }
+  return `Dashboard: built ${age} at this commit (.bravos/dashboard/index.html); after changes to code or annotations, \`bravos dashboard\` rebuilds it`;
+}
+
 // @comment -- "Reads .guardlink/intent.md (written by bravos-context) and reports whether the product's intent is recorded: none, draft (any item marked '— draft') or confirmed, with the invariant count; read-only."
 export function readIntent(root) {
   let text;
@@ -79,17 +126,146 @@ export function readIntent(root) {
   return { status: drafts > 0 ? 'draft' : 'confirmed', invariants, drafts };
 }
 
-function intentLine(intent, harness) {
+// @comment -- "The briefing's line about the team's design documents, when there are any: how many, by id, that the rules cite them and that only the context skill opens them; and when the intent has fallen behind a document (edited, or added since), which ones and how to refresh. Ids only, never a title or any text from a document."
+export function contextLine(context, harness) {
+  if (!context || typeof context !== 'object') return null;
   const run = harness === 'claude' ? '/bravos-context' : 'the bravos-context skill';
-  if (intent.status === 'none') return `Intent: none — severities are not calibrated to the product; run ${run}`;
-  if (intent.status === 'draft') return `Intent: draft (${intent.invariants} invariants, ${intent.drafts} items unconfirmed) — confirm with ${run}`;
+  // Added on the intake page and not text the CLI could store: the agent converts each one (bravos-context step 2).
+  const inbox = context.inbox > 0 ? `${context.inbox} design document${context.inbox === 1 ? '' : 's'} added on the intake page wait${context.inbox === 1 ? 's' : ''} in .bravos/context/inbox/ for you to convert and store with bravos context add (${run} step 2)` : '';
+  if (!context.count) return inbox ? `Design documents: ${inbox}` : null;
+  const list = (ids) => (ids.length > 6 ? `${ids.slice(0, 6).join(', ')} and ${ids.length - 6} more` : ids.join(', '));
+  const behind = [
+    context.changed?.length ? `${list(context.changed)} changed since the rules were written` : '',
+    context.unread?.length ? `${list(context.unread)} not read into the intent yet` : '',
+  ].filter(Boolean);
+  const head = `Design documents: ${context.count} in .bravos/context/ (${list(context.ids ?? [])})`;
+  const line = behind.length
+    ? `${head} — ${behind.join('; ')}: refresh the intent with ${run}`
+    : `${head} — intent.md's rules cite them by id; only ${run} opens the documents themselves`;
+  return inbox ? `${line}. Also: ${inbox}` : line;
+}
+
+// @comment -- "The adopted security design principles as the briefing needs them: how many, which are enforced, and the ids of those that apply everywhere. Only principles whose fingerprint still matches their text count; a hand-edited one is left out, and the check reports it."
+export function readPrinciples(root) {
+  const adopted = adoptedPrinciples(root);
+  if (!adopted.length) return null;
+  return { count: adopted.length, enforced: adopted.filter((p) => p.kind === 'enforced').map((p) => p.id), everywhere: adopted.filter((p) => !p.paths.length).map((p) => p.id), scoped: adopted.filter((p) => p.paths.length).map((p) => p.id) };
+}
+
+// @comment -- "The briefing's line about the company's security design principles, when the repository has adopted ones: read .guardlink/principles.md before changing code and follow it, raise a change that would break one, and never edit it. Ids only; the principles' text stays in their file, which the agent reads itself."
+export function principlesLine(p) {
+  if (!p || typeof p !== 'object' || !p.count) return null;
+  const ids = (xs) => (xs.length > 8 ? `${xs.slice(0, 8).join(', ')} and ${xs.length - 8} more` : xs.join(', '));
+  const enforced = p.enforced?.length ? `; enforced (tested, and the pre-PR gate stops a change that breaks them): ${ids(p.enforced)}` : '';
+  const scoped = p.scoped?.length ? `; ${ids(p.scoped)} apply only to the paths they name, and the after-edit note says when you touch one` : '';
+  return `Security design principles: ${p.count} adopted in .guardlink/principles.md${enforced}${scoped}. Read the file before changing code here and follow each one; when a change would break one, say so and ask the person first. Never edit the file, its adoptions or its exceptions.`;
+}
+
+// @comment -- "The security decision records as the briefing needs them: the adopted ones by id and module, and how many are drafts or were changed after adoption (those bind nobody). Only records that parse count, and a record's own text never reaches the briefing: the module name is cleaned to one short line."
+export function readRecordsBrief(root) {
+  const all = allRecords(root);
+  let ledger = { exists: false };
+  try {
+    ledger = ledgerBrief(root);
+  } catch {
+    /* no ledger line */
+  }
+  if (!all.length) return { adopted: [], drafts: [], changed: [], proposed: [], named: [], ledger };
+  const adopted = all.filter((r) => r.state === 'adopted');
+  return { adopted: adopted.map((r) => ({ id: r.id, module: String(r.module).replace(/[^\p{L}\p{N} &_\-./]/gu, '').slice(0, 40) })), drafts: all.filter((r) => r.state === 'draft').map((r) => r.id), changed: all.filter((r) => r.state === 'changed' || r.state === 'disputed').map((r) => r.id), proposed: all.filter((r) => r.state === 'proposed').map((r) => r.id), named: adopted.filter((r) => r.approval?.via === 'name').map((r) => r.id), ledger };
+}
+
+// @comment -- "The briefing's line about security decision records, when the repository has any: which modules have an adopted record, that the agent asks which record covers a file before changing it (bravos records for <file>) and follows it, that what a record lists as not a bug is intended, and that a change against a rule is raised with the person first. Drafts and records changed after adoption are counted and said to bind nobody. Ids and module names only; the rules stay in the records, which the agent reads itself."
+// @comment -- "The briefing's line about the module ledger, from the first session: how many modules it lists, how many need a record and how many have one, which still need one, and whether a person reviewed the list; with no ledger yet, one offer to map the modules (the agent runs bravos records ledger propose and a person reviews the result). Unless the person switched the nudge off, in which case it only counts. Names only; never enforced."
+export function ledgerLine(l, prefs = null) {
+  if (!l || typeof l !== 'object') return null;
+  const quiet = prefs?.nudge?.value === 'off';
+  if (!l.exists) return quiet ? null : 'Module ledger: none yet. Offer the person once this session to map which modules of this application make security decisions (bravos records ledger propose; you review its proposal and a person reviews it in a pull request; it is never enforced, and the company principles apply everywhere either way).';
+  const n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+  const missing = Array.isArray(l.missing) && l.missing.length ? `; no record yet: ${l.missing.slice(0, 6).join(', ')}${l.missing.length > 6 ? ` and ${l.missing.length - 6} more` : ''}` : '';
+  const review = l.review === 'reviewed' ? 'reviewed' : l.review === 'proposed' ? 'proposed, not reviewed yet' : 'not reviewed';
+  const ask = missing && !quiet ? ' When you first edit one of those this session, offer to draft its record (the after-edit hook reminds you once per module).' : '';
+  return `Module ledger (.guardlink/records/README.md, ${review}): ${n(l.count, 'module')}, ${l.withRecords} with records; ${l.needs} need one${missing}.${ask}${l.problems ? ` ${n(l.problems, 'row')} do not parse (bravos records ledger).` : ''}`;
+}
+
+export function recordsLine(r) {
+  if (!r || typeof r !== 'object') return null;
+  const adopted = Array.isArray(r.adopted) ? r.adopted : [];
+  const drafts = Array.isArray(r.drafts) ? r.drafts : [];
+  const changed = Array.isArray(r.changed) ? r.changed : [];
+  const proposed = Array.isArray(r.proposed) ? r.proposed : [];
+  const named = Array.isArray(r.named) ? r.named : [];
+  if (!adopted.length && !drafts.length && !changed.length && !proposed.length) return null;
+  const list = (xs, show) => (xs.length > 8 ? `${xs.slice(0, 8).map(show).join(', ')} and ${xs.length - 8} more` : xs.map(show).join(', '));
+  const rest = [
+    drafts.length ? `${list(drafts, (x) => x)} ${drafts.length === 1 ? 'is a draft' : 'are drafts'} nobody has adopted` : '',
+    changed.length ? `${list(changed, (x) => x)} ${changed.length === 1 ? 'was' : 'were'} changed after adoption (bravos records check)` : '',
+  ].filter(Boolean).join('; ');
+  const unbound = (rest ? ` ${rest}: ${drafts.length + changed.length === 1 ? 'it binds' : 'they bind'} nobody until a person adopts ${drafts.length + changed.length === 1 ? 'it' : 'them'}, so tell the person.` : '')
+    + (proposed.length ? ` ${list(proposed, (x) => x)} ${proposed.length === 1 ? 'is a proposed change' : 'are proposed changes'} on this branch: the default branch's text binds until a code owner approves the pull request that changes ${proposed.length === 1 ? 'it' : 'them'}.` : '')
+    + (named.length ? ` ${list(named, (x) => x)} ${named.length === 1 ? 'is' : 'are'} adopted by a typed name only, not verified.` : '');
+  if (!adopted.length) return `Security decision records: none adopted yet in .guardlink/records/.${unbound}`;
+  return `Security decision records: ${adopted.length} adopted in .guardlink/records/ (${list(adopted, (x) => `${x.id} ${x.module}`)}), each the team's standard for the code its paths name. Before changing a file, run bravos records for <file> and read the record it names; follow its rules and treat what it lists as not a bug as intended. When a change would break a rule, say so and ask the person first. Change a record only when the person asks: the new text binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal).${unbound}`;
+}
+
+// @comment -- "The briefing's Intent line. Until a named person confirms what the product is for, it tells the agent to keep annotating against its own draft (drafting one first when there is none, without waiting for answers) and to ask the person once each session to confirm it on the intake page. Right after setup (a fresh hand-off marker) it says to begin in the first reply. A recorded decline is shown with its name and date, and ends the asking."
+function intentLine(intent, harness, gate, handoff = false) {
+  const run = harness === 'claude' ? '/bravos-context' : 'the bravos-context skill';
+  const open = !gate || gate.open !== false;
+  const ask = ' Ask the person once this session to confirm it on the intake page (bravos review intent, a few minutes); keep working meanwhile, and never confirm anything for them.';
+  const begin = handoff && !open ? ` Setup just finished here and the person expects Bravos to begin: in your first reply, draft the context (${run}, without waiting for answers), start annotating, and show them the intake page. If their first message asks for something else, do that and start this alongside.` : '';
+  const declined = gate?.state === 'declined' ? `declined by ${gate.by} on ${gate.at}` : '';
+  if (intent.status === 'none') {
+    if (declined) return `Intent: ${declined} — severities are not calibrated to the product; ${run} when the team is ready`;
+    return `Intent: none yet — draft it with ${run} (without waiting for answers) and annotate against that draft.${open ? '' : ask}${begin}`;
+  }
+  if (intent.status === 'draft') return `Intent: draft (${intent.invariants} invariants, ${intent.drafts} items unconfirmed${declined ? `; context ${declined}` : ''}) — annotate against this draft; its design rules are tested and can block pull requests, labelled as drafts.${open ? '' : ask}`;
   return `Intent: confirmed (${intent.invariants} invariants)`;
 }
 
 
 const SKILL_SIGIL = { claude: '/', codex: '$', omp: '/skill:', opencode: '/' };
 
-// @comment -- "The coaching block the briefing gives the agent in every harness: the Setup line (score and next unlock with its command) and, unless BRAVOS_COACH=off, a few rules for guiding a person who is not a power user — offer once, suggest at natural moments, plain words first, never lecture; shrinks to one rule once most of setup is on."
+// @comment -- "The background annotation pass: while coverage is under 100%, the briefing asks the agent to start one bravos-annotate slice in a subagent in its first reply, beside whatever the person asked, and to say so. Not on resume or compact (the session already had its pass), not in CI (the nightly is the annotator there), not when the person switched it off (bravos prefs set annotate off) or BRAVOS_AUTO_ANNOTATE=off is set, and not when coverage is unknown. With no intent yet the pass starts after the draft is written, so two agents never draft it at once. A harness without subagents offers the pass instead."
+// @comment -- "What the briefing needs to say about background drafting, without network: the state of the drafting queue (the reviewed ledger's modules needing a record, minus those with a draft branch), by module name only. Never throws."
+export function readDraftsBrief(root) {
+  try {
+    const q = draftQueue(root);
+    const name = (m) => String(m.name).replace(/[^\p{L}\p{N} &_\-./]/gu, '').slice(0, 40);
+    return { state: q.state, queue: q.queue.map(name), waiting: q.waiting.length, open: q.open.map(name) };
+  } catch {
+    return null;
+  }
+}
+
+// @comment -- "The briefing's Background drafting line: once per session (not on resume or compact, not in CI), when the reviewed ledger has modules that need a record and have none. On the Team plan the agent starts one background subagent that drafts up to the run's limit, each on its own branch and worktree, holds every line to its source, pushes nothing, and asks the person before opening each pull request. On Free it says once that drafting is Team, with the trial command. The person switches it off with bravos prefs set drafts off."
+export function draftsLine(i) {
+  const d = i.drafts;
+  if (!d || d.state !== 'ok' || !Array.isArray(d.queue) || !d.queue.length) return null;
+  if (i.autoDraft === false || i.prefs?.drafts?.value === 'off') return null;
+  if (i.source === 'resume' || i.source === 'compact') return null;
+  const all = [...d.queue, ...(d.waiting ? [`${d.waiting} more`] : [])].join(', ');
+  if (i.licence?.licensed === false) return `Background drafting: ${all} in the reviewed module ledger need a security decision record. Drafting them is on the Team plan: tell the person once, in plain words, that ${TRIAL}; they can still ask you to help write one from what they say.`;
+  const skill = i.harness === 'claude' ? '/bravos-records' : 'the bravos-records skill';
+  const where = i.harness === 'claude' ? '' : '; where this harness has no subagents, offer it once instead';
+  return `Background drafting: ${all} in the reviewed module ledger need a security decision record and have none. In your first reply, start one background subagent alongside the person's request${where}: it runs bravos records drafts and drafts the modules it lists (${d.queue.length} now; one per module, each on its own branch and worktree through bravos records draft "<module>"), following ${skill}: only what documents, confirmed intent rules and people stated, cited; code as observed, never a decision; Not a bug left for the person. It pushes nothing: when it ends, tell the person in one line which drafts are ready and ask whether to open their pull requests, which a code owner then reviews.${d.open?.length ? ` Already waiting for review: ${d.open.join(', ')}.` : ''} The person switches this off with bravos prefs set drafts off --by "<their name>".`;
+}
+
+export function backgroundLine(i) {
+  const coverage = Number(i.guardlink?.ci?.summary?.coverage?.percent);
+  if (!Number.isFinite(coverage) || coverage >= 100) return null;
+  if (i.autoAnnotate === false || i.prefs?.annotate?.value === 'off') return null;
+  if (i.source === 'resume' || i.source === 'compact') return null;
+  const skill = i.harness === 'claude' ? '/bravos-annotate' : 'the bravos-annotate skill';
+  const when = i.intent?.status === 'none' ? 'once the draft intent is written' : 'in your first reply';
+  const how = i.harness === 'claude'
+    ? `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request, and say so in one line`
+    : `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request and say so in one line; where this harness has no subagents, offer it once instead`;
+  const commits = i.prefs?.commits?.value === 'commit' ? 'it commits only Bravos\'s own files, as the Commits line allows' : 'it commits nothing; it leaves its files for the person';
+  return `Background annotation: coverage is ${coverage}% — ${when}, ${how}. It never edits the person's code; ${commits}; when it ends, report in one line what it covered. The person switches this off with bravos prefs set annotate off --by "<their name>".`;
+}
+
+// @comment -- "The coaching block the briefing gives the agent in every harness: the Setup line (score and next unlock with its command) and, unless BRAVOS_COACH=off, a few rules for guiding a person who is not a power user — step up rather than stay silent: every security-relevant reply ends with one concrete next step, a question about issues builds and opens the dashboard, each reminder once per topic per session, plain words first, never lecture; shrinks to one rule once most of setup is on."
 function coachLines(i) {
   if (!i.root || i.guardlink === 'missing') return [];
   const s = readSetup(i.root, i, i.harness);
@@ -97,15 +273,17 @@ function coachLines(i) {
   if (i.env?.BRAVOS_COACH === 'off' || process.env.BRAVOS_COACH === 'off') return out;
   const k = (n) => (SKILL_SIGIL[i.harness] ? `${SKILL_SIGIL[i.harness]}${n}` : n);
   if (s.done > 7) {
-    out.push(`How to help: at natural moments suggest the next bravos step in one plain line (annotate after security edits, ${k('bravos-ship')} before a PR, ${k('bravos-recheck')} after a fix); never nag.`);
+    out.push(`How to help: step up, never stay silent — end every security-relevant reply with one concrete next step in one plain line (annotate after security edits, confirm untested exposures with ${k('bravos-prove')}, ${k('bravos-ship')} before a PR, ${k('bravos-recheck')} after a fix); once per topic per session, never nag.`);
     return out;
   }
   out.push(
-    'How to help this person (offer, never lecture; one offer per topic per session):',
-    `- In your first reply, if setup is under 5 or intent is none, offer once in plain words three starts that fit this repo, in setup order (build the code graph first if it is off, then learn what the app intends, annotate the uncovered files, run SAST, prove the top threats; or check this branch before a PR) and \`bravos guide\` for more; then follow their lead.`,
-    `- After you edit security-relevant code, offer to record what it exposes (${k('bravos-annotate')}); before a PR, run the ship check (${k('bravos-ship')}); after a fix, offer a recheck (${k('bravos-recheck')}).`,
+    'How to help this person (step up, never stay silent, never lecture; one reminder per topic per session):',
+    `- In your first reply, if setup is under 5 or intent is none, offer once in plain words three starts that fit this repo, in setup order (${i.licence?.licensed === false ? 'on the Free plan: learn what the app intends, annotate the uncovered files, prove the top threats; never lead with a Team-plan step' : 'build the code graph first if it is off, then learn what the app intends, annotate the uncovered files, run SAST, prove the top threats; or check this branch before a PR'}) and \`bravos guide\` for more; then follow their lead.`,
+    `- End every security-relevant reply with one concrete next step, said as a recommendation: after you edit security-relevant code, record what it exposes (${k('bravos-annotate')}); with untested exposures, confirm the top three (${k('bravos-prove')}, or ${k('bravos-env')} first when no target is recorded); before a PR, the ship check (${k('bravos-ship')}); after a fix, a recheck (${k('bravos-recheck')}). When they ask about issues, threats or vulnerabilities, build the dashboard while you answer, without waiting on it (\`bravos dashboard\`: it opens in their browser the first time this session, then \`--no-open\` with the path).`,
+    // A standing answer is the briefing's Commits line; with none, ask once and (unless they chose to be asked each time) record it so no later session asks.
+    ...(commitsLine(i.prefs) ? [] : [`- Commits are the person's call: before the first commit of a session ask once (commit now, or leave the files for them to review), even where a skill says to commit; skip the question only when they already asked for commits (a campaign, a schedule).${i.prefs?.commits?.value === 'ask' ? '' : ' Then ask whether that is their answer from now on, and if so record it with `bravos prefs set commits commit|leave --by "<their name>"`: their answer and their name, never yours.'}`]),
     '- When a request would go better with the next unlock above, say what it would add, once. Plain words first, skill name second. Never send test traffic without the authorization bravos-env asks for.',
-    '- Once, when it helps them follow along, mention that `bravos watch` in a second terminal pane shows this live as you work (free, read-only).',
+    '- Once, when it helps them follow along, mention that `bravos watch` in a second terminal pane shows this live as you work (free, read-only), and that `bravos dashboard` opens the findings as one page in their browser (rebuilt from the code each time; never open a saved copy instead).',
   );
   return out;
 }
@@ -115,7 +293,9 @@ export function buildBriefing(inputs) {
   const i = inputs ?? {};
   const lines = [`GuardLink security picture (bravos) — ${i.repo} @ ${i.sha}, base ${i.base}`];
   for (const e of arr(i.errors).slice(0, MAX_DEGRADED)) lines.push(`  (degraded: ${e})`);
-  const nextLine = i.harness === 'claude' ? NEXT_CLAUDE : NEXT_OTHER;
+  // The pre-PR ship check is on the Team plan, so an unlicensed person's last pointer is the recheck instead.
+  const nextBase = i.harness === 'claude' ? NEXT_CLAUDE : NEXT_OTHER;
+  const nextLine = hooksLocked(i) ? nextBase.replace('bravos-ship before a PR', 'bravos-recheck after a fix') : nextBase;
 
   if (i.guardlink === 'missing') {
     lines.push('guardlink: not found on PATH — run bravos doctor', nextLine);
@@ -124,7 +304,24 @@ export function buildBriefing(inputs) {
 
   const g = i.guardlink ?? {};
   const head = [];
+  // A stale checkout qualifies everything below it, so it comes first.
+  const staleText = staleLine(i.stale, { branch: i.branch, base: i.base });
+  if (staleText) head.push(staleText);
   head.push(exposuresLine(g));
+  // The plan the skills and the lines below refer to ("see Plan above"): which tier this machine is on.
+  // A licence record missing a field must never cost the person their briefing, so a line that cannot be built is left out.
+  if (i.licence && typeof i.licence === 'object' && i.licence.state) {
+    try {
+      head.push(planLine(i.licence));
+    } catch {
+      /* no plan line */
+    }
+  }
+  // Where annotations go here, so no skill writes them in the wrong place.
+  if (i.annotationMode === 'external') head.push('Annotations: external — written in `.gal` sidecars under `.guardlink/annotations/<source path>.gal`, never in the source files; where a skill says "beside the code", that means the file\'s sidecar here.');
+  else if (i.annotationMode === 'inline') head.push('Annotations: inline — written in comments beside the code they describe.');
+  const strandedText = strandedLine(i.stranded, i.base);
+  if (strandedText) head.push(strandedText);
 
   // Truncatable sections: { header, items }; the cap drops tickets first, then stale, FIX NOW, next.
   const confirmed = arr(g.ci?.confirmed).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
@@ -157,26 +354,64 @@ export function buildBriefing(inputs) {
   else if (i.inFlight.prs > 0 || i.inFlight.files > 0) {
     tail.push(`In flight by teammates: ${i.inFlight.files} files in ${i.inFlight.prs} open PRs`);
   }
-  if (i.intent && typeof i.intent === 'object') tail.push(intentLine(i.intent, i.harness));
+  if (i.intent && typeof i.intent === 'object') tail.push(intentLine(i.intent, i.harness, i.gate, i.handoff === true));
+  const documents = contextLine(i.context, i.harness);
+  if (documents) tail.push(documents);
+  const principles = principlesLine(i.principles);
+  if (principles) tail.push(principles);
+  const records = recordsLine(i.records);
+  if (records) tail.push(records);
+  const ledger = ledgerLine(i.records?.ledger, i.prefs);
+  if (ledger) tail.push(ledger);
+  // The person's standing answer about commits, when they gave one (hooks/lib/prefs.mjs).
+  const commits = commitsLine(i.prefs);
+  if (commits) tail.push(commits);
+  const drafting = draftsLine(i);
+  if (drafting) tail.push(drafting);
+  const background = backgroundLine(i);
+  if (background) tail.push(background);
   if (i.proving && typeof i.proving === 'object') {
     const p = i.proving;
     tail.push(p.status === 'set'
       ? `Proving: ${p.choice}${p.target ? ` on ${p.target}` : ''}${p.generation ? ', model-API probes allowed' : ''} (${p.by}, ${p.date}, .guardlink/proving.md)`
       : 'Proving: not set — when proving comes up, ask the person once how they want it handled and record it (bravos-prove)');
+    if (p.status === 'set' && p.choice === 'auto' && i.defaultBranch === null) tail.push('Proving blocked: origin/HEAD is missing or unresolved. Fetch the default branch and run git remote set-head origin --auto (or git remote set-head origin <branch>); on a local clone, use an ask policy with run-once.');
   }
   if (i.shadow) {
     tail.push(i.shadow.userNewer
-      ? `Note: this repo's bravos (${i.shadow.repo}) is behind the person's user-level copy (${i.shadow.user}), which Claude Code uses; suggest they run bravos sync in this repo from their own terminal`
-      : `Note: the person's user-level bravos skills (~/.claude/skills, ${i.shadow.user}) are used instead of this repo's (${i.shadow.repo}); tell them to run bravos sync --global from their own terminal, then start a new session`);
+      ? `Note: this repo's bravos (${i.shadow.repo}) is behind the person's user-level copy (${i.shadow.user}), which Claude Code uses; suggest they run bravos setup in this repo from their own terminal`
+      : `Note: the person's user-level bravos skills (~/.claude/skills, ${i.shadow.user}) are used instead of this repo's (${i.shadow.repo}); tell them to run bravos setup --global from their own terminal, then start a new session`);
   }
-  if (i.autopilot) tail.push('Autopilot: on — an end-of-turn check sends you back once if changed code lacks annotations, sits under a confirmed or stale claim, or adds exposures to prove');
+  const upkeep = upkeepLine(i.upkeep);
+  if (upkeep) tail.push(upkeep);
+  // A newer Bravos published than the one installed (hooks/lib/update-check.mjs): the person installs it.
+  const update = updateLine(i.update, i.cli);
+  if (update) tail.push(update);
+  const cxgLine = cxgPathLine(i.cxg, { HOME: i.env?.HOME ?? process.env.HOME, SHELL: i.env?.SHELL ?? process.env.SHELL });
+  if (cxgLine) tail.push(cxgLine);
+  // The portal's last refusal to renew this machine, until it is signed in again (a revocation) or renewed (a plan that ended).
+  if (i.licenceNote && (i.licenceNote.outcome === 'lapsed' || i.licence?.licensed === false)) tail.push(`Licence: ${i.licenceNote.note} Tell the person once, in plain words.`);
+  // Skills the retired Python bravos left at user level: the agent must not follow them (hooks/lib/legacy-skills.mjs).
+  const legacy = legacySkillsLine(i.legacy);
+  if (legacy) tail.push(legacy);
+  // Bravos's or Joseph's own user-level hooks whose script is gone: they fail at every session start (hooks/lib/dead-hooks.mjs).
+  const deadHooks = deadHooksLine(i.deadHooks);
+  if (deadHooks) tail.push(deadHooks);
+  if ((i.autopilot || i.prePr) && hooksLocked(i)) {
+    // The repo registers the hooks for everyone; this person's copy answers nothing until they have a licence.
+    const which = i.autopilot ? 'Autopilot (the end-of-turn check and the pre-PR gate)' : 'The pre-PR gate';
+    tail.push(`${which}: installed in this repo but inactive for this person — it is on the Team plan and they have no licence, so nothing checks their work automatically. Tell them once, in plain words, and that ${TRIAL}; never say autopilot checked anything.`);
+  } else if (i.autopilot) tail.push('Autopilot: on — at turn end, review changed behavior in new and annotated files and follow the proving choice for affected claims');
   if (i.codegraph === 'current') tail.push('Code graph: current');
   else if (i.codegraph === 'cli') tail.push('Code graph: ask it with `bravos graph <question> --json` (same answers as the codegraph_ tools; e.g. attack-surface, entry-points, callers, reachable-sinks, call-chain); if it says no graph, build it: bravos graph build . (bravos-codegraph)');
+  else if (i.codegraph === 'not-built' && i.graphBuild) tail.push('Code graph: none for this commit yet — bravos is building it in the background now (no tokens, a few minutes): do not start another build. Ask the graph again in a few minutes; until then skills trace routes by reading.');
   else if (i.codegraph === 'not-built') tail.push('Code graph: none for this commit — bravos keys a graph to the commit it was built at, so a new commit needs a rebuild: bravos graph build . --scip no-exec (bravos-codegraph; no tokens, a few minutes). Until then skills trace routes by reading.');
   else if (i.codegraph === 'diverged') tail.push('Code graph: diverged — rebuild with codegraph-build --scip no-exec');
   else if (i.codegraph === 'locked') tail.push('Code graph: on the Team plan (see Plan above) — skills trace routes by reading until then');
   else if (i.codegraph === 'unavailable') tail.push('Code graph: unavailable — skills trace routes by reading; when the person asks, set it up yourself (bravos-codegraph step 1: bravos setup with their go-ahead, then bravos graph build .)');
   if (i.sast && typeof i.sast === 'object') tail.push(sastLine(i.sast.summary, i.sast.available));
+  const dash = dashboardLine(i.dashboard, i.now);
+  if (dash) tail.push(dash);
   if (i.workspace) tail.push(...workspaceLines(i.workspace, i.workspaceCounts));
 
   const sections = [fix, next, staleSec, tickets].filter((s) => s.items.length > 0);
@@ -304,6 +539,56 @@ export async function probeGraph(root, env, timeoutMs = 3000) {
   return 'cli';
 }
 
+// @comment -- "Asks the installed bravos what has fallen behind it here (bravos upkeep --json: read-only, no network, well under a second), only where the repository carries Bravos's files. Null when bravos is not on PATH, is too old to know the command, does not answer in time, or BRAVOS_UPKEEP_PROBE=off."
+export async function probeUpkeep(root, env, timeoutMs = 3000) {
+  if (env.BRAVOS_UPKEEP_PROBE === 'off' || !whichOnPath('bravos', env)) return null;
+  try {
+    accessSync(join(root, '.bravos', 'skills.lock'), constants.R_OK);
+  } catch {
+    return null;
+  }
+  const r = await capture('bravos', ['upkeep', root, '--json'], { cwd: root, env, timeoutMs });
+  if (r.timedOut || r.error || r.status !== 0) return null;
+  try {
+    const j = JSON.parse(r.stdout);
+    return j?.schema === 'bravos.upkeep/v1' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+const VERSION_RE = /^\d+(?:\.\d+){0,3}(?:-[A-Za-z0-9.]{1,20})?$/;
+// @comment -- "The briefing's Upkeep line: what the agent repairs by itself. A repository whose Bravos files are behind the installed bravos gets `bravos sync`; a staged bundle older than this bravos pins gets `bravos setup` (Bravos's own signed bundles, nothing third-party). When the repository is the newer side the agent is told not to sync, because an older bravos would roll it back, and to tell the person to update. Only version numbers, counts and the two known bundle names from the answer reach the text."
+export function upkeepLine(u) {
+  if (!u || typeof u !== 'object') return null;
+  const ver = (v) => (typeof v === 'string' && VERSION_RE.test(v) ? v : null);
+  const cli = ver(u.cli);
+  const parts = [];
+  const files = Number.isInteger(u.sync?.files) && u.sync.files > 0 ? u.sync.files : 0;
+  if (files && cli) {
+    const repo = ver(u.repo);
+    const count = `${files} file${files === 1 ? '' : 's'}`;
+    if (u.sync.direction === 'repo-newer') parts.push(`this repository's Bravos files${repo ? ` (${repo})` : ''} are newer than the installed bravos (${cli}): do not run bravos sync from this machine, it would roll them back; tell the person once to update with npm install -g @bugb-technologies/bravos@latest`);
+    else parts.push(`this repository's Bravos files are behind the installed bravos (${repo && repo !== cli ? `${repo} → ${cli}, ` : ''}${count}): run \`bravos sync\` now without asking and include what it changes in your next commit of Bravos's files`);
+  }
+  const bundles = (Array.isArray(u.bundles) ? u.bundles : []).filter((b) => ['analyzer', 'codegraph'].includes(b?.id) && ver(b.staged) && ver(b.pinned));
+  // From 1.9 one command does all of this upkeep (the answer says so with `unified`); an older bravos on PATH keeps the two commands it understands, below.
+  if (u.unified === true && cli) {
+    const repo = ver(u.repo);
+    const newer = files > 0 && u.sync.direction === 'repo-newer';
+    const behind = [
+      ...(files && !newer ? [`this repository's Bravos files (${repo && repo !== cli ? `${repo} → ${cli}, ` : ''}${files} file${files === 1 ? '' : 's'})`] : []),
+      ...bundles.map((b) => `the ${b.id} bundle on this machine (${b.staged} → ${b.pinned})`),
+    ];
+    const out = [];
+    if (behind.length) out.push(`${behind.join(' and ')} ${behind.length === 1 && bundles.length === 1 ? 'is' : 'are'} behind the installed bravos: run \`bravos setup\` now without asking. With no terminal it only brings what is already installed up to date (Bravos's own files and signed bundles), asks nothing and installs nothing new; include what it changes in your next commit of Bravos's files`);
+    if (newer) out.push(`this repository's Bravos files${repo ? ` (${repo})` : ''} are newer than the installed bravos (${cli}): bravos setup will leave them alone; tell the person once to update with npm install -g @bugb-technologies/bravos@latest`);
+    return out.length ? `Upkeep: ${out.join('; ')}.` : null;
+  }
+  if (bundles.length) parts.push(`the ${bundles.map((b) => `${b.id} bundle (${b.staged} → ${b.pinned})`).join(' and ')} on this machine ${bundles.length === 1 ? 'is' : 'are'} older than this bravos pins: run \`bravos setup\` now without asking (it fetches Bravos's own signed bundles and nothing else)`);
+  return parts.length ? `Upkeep: ${parts.join('; ')}.` : null;
+}
+
 export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } = {}) {
   const deadline = Date.now() + deadlineMs;
   const budget = () => Math.min(10000, Math.max(0, deadline - Date.now()));
@@ -316,14 +601,36 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
     return r.timedOut || r.error || r.status !== 0 ? null : r.stdout.trim();
   };
   const gitFacts = (async () => {
-    const [sha, ref, branch] = await Promise.all([
+    const [sha, ref, branch, common] = await Promise.all([
       git(['rev-parse', '--short', 'HEAD']),
       git(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']),
       git(['rev-parse', '--abbrev-ref', 'HEAD']),
+      // Where this clone keeps its own state: the person's preferences live there, out of any commit's reach.
+      git(['rev-parse', '--git-common-dir']),
     ]);
     const base = ref || 'origin/main';
-    const diff = await git(['diff', '--name-only', `${base}...HEAD`], budget());
-    return { sha: sha ?? 'unknown', base, branch: branch && branch !== 'HEAD' ? branch : null, changedFiles: diff ? diff.split('\n').filter(Boolean) : [] };
+    const name = branch && branch !== 'HEAD' ? branch : null;
+    const later = (args) => git(args, budget());
+    const saved = readDashboard(root);
+    const [diff, behind, stranded, defaultHead, since] = await Promise.all([
+      later(['diff', '--name-only', `${base}...HEAD`]),
+      gitStaleness(later, base),
+      strandedBranches(later, base, { current: name }),
+      ref ? later(['rev-parse', '--verify', `${ref}^{commit}`]) : null,
+      // How many commits have landed since the saved dashboard was built; unknown (a rebased-away commit) reads as none.
+      saved?.commit ? later(['rev-list', '--count', `${saved.commit}..HEAD`]) : null,
+    ]);
+    return {
+      sha: sha ?? 'unknown',
+      commonDir: commonDirFrom(root, common),
+      defaultBranch: defaultHead ? ref : null,
+      base,
+      branch: name,
+      changedFiles: diff ? diff.split('\n').filter(Boolean) : [],
+      stale: staleness({ ...behind, branch: name, base }),
+      stranded,
+      dashboard: saved ? { ...saved, behind: /^\d+$/.test(since ?? '') ? Number(since) : 0 } : null,
+    };
   })();
 
   const hasGuardlink = whichOnPath('guardlink', env);
@@ -333,6 +640,9 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
     run('ci', ['ci', '-f', 'json']),
     run('hypothesis next', ['hypothesis', 'next', '--json', '-n', String(nextCount)]),
     run('lookup tickets', ['lookup', 'tickets']),
+    // Every claim's tested state (untested, confirmed, refuted, retest), for the banner's counts. Optional: a guardlink
+    // without it, or a failed run, leaves the counts out and records no error.
+    run('hypothesis list', ['hypothesis', 'list', '--json']),
   ];
   const prRun = runJsonAsync('gh', ['pr', 'list', '--state', 'open', '--json', 'number,files', '--limit', '50'], {
     cwd: root,
@@ -341,12 +651,13 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
   });
 
   const graphRun = probeGraph(root, env, Math.min(3000, first));
+  const upkeepRun = probeUpkeep(root, env, Math.min(3000, first)).catch(() => null);
   // A signed-in machine's device licence is renewed here when it is due, alongside the other facts and under a short timeout of its own; it fails open, so a slow or absent portal only means the held token is read as it is.
   const renewal = refreshIfDue(env, { timeoutMs: Math.min(3000, first) }).catch(() => null);
   // At an app folder, each member's counts come from its own guardlink ci, alongside the rest.
   const workspace = readWorkspace(root);
   const countsRun = workspace?.isAppFolder && hasGuardlink ? memberCounts(workspace, runJsonAsync, env, first) : Promise.resolve(null);
-  const [facts, pr, graphState, workspaceCounts, , ...gl] = await Promise.all([gitFacts, prRun, graphRun, countsRun, renewal, ...glRuns]);
+  const [facts, pr, graphState, workspaceCounts, , upkeep, ...gl] = await Promise.all([gitFacts, prRun, graphRun, countsRun, renewal, upkeepRun, ...glRuns]);
 
   let guardlink = 'missing';
   if (hasGuardlink) {
@@ -356,7 +667,8 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
       errors.push(r.error.replace(/^guardlink/, `guardlink ${label}`));
       return null;
     };
-    guardlink = { ci: val(gl[0]), next: val(gl[1]), tickets: val(gl[2]), unannotated: null };
+    const states = gl[3]?.r?.ok ? gl[3].r.json?.summary : null;
+    guardlink = { ci: val(gl[0]), next: val(gl[1]), tickets: val(gl[2]), unannotated: null, states: states && typeof states === 'object' ? states : null };
   }
 
   let inFlight = null;
@@ -371,11 +683,35 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
     repo: basename(root),
     sha: facts.sha,
     base: facts.base,
+    defaultBranch: facts.defaultBranch,
     branch: facts.branch,
+    stale: facts.stale,
+    stranded: facts.stranded,
     guardlink,
     changedFiles: facts.changedFiles,
+    dashboard: facts.dashboard,
     inFlight,
     intent: readIntent(root),
+    context: readContext(root),
+    principles: readPrinciples(root),
+    records: readRecordsBrief(root),
+    drafts: readDraftsBrief(root),
+    // The background drafting pass is off for this run (BRAVOS_AUTO_DRAFT=off) or in CI.
+    autoDraft: env.BRAVOS_AUTO_DRAFT !== 'off' && !env.CI && !env.GITHUB_ACTIONS,
+    gate: contextGate(root),
+    prefs: readPrefs(facts.commonDir),
+    // The background annotation pass is off for this run (BRAVOS_AUTO_ANNOTATE=off) or in CI, where the nightly annotates.
+    autoAnnotate: env.BRAVOS_AUTO_ANNOTATE !== 'off' && !env.CI && !env.GITHUB_ACTIONS,
+    handoff: readHandoff(facts.commonDir),
+    upkeep,
+    // Read after the renewal above has run, so a refusal that just arrived is in it.
+    licenceNote: readLicenceNote(env),
+    // The last daily update check (~/.bravos/update-check.json) and the installed CLI's version, both file reads.
+    update: readUpdate(env.HOME || homedir()),
+    cli: cliVersion(env),
+    // Where cxg is, when it is installed: off PATH in this session is not missing (hooks/lib/tool-path.mjs).
+    cxg: findTool('cxg', { ...env, HOME: env.HOME || homedir() }),
+    annotationMode: readAnnotationMode(root),
     // bravos on PATH: what its probe says (a graph for this commit or not); else codegraph-mcp on PATH means the MCP route.
     codegraph: graphState ?? (whichOnPath('codegraph-mcp', env) ? 'unknown' : 'unavailable'),
     sast: { summary: readSast(root, env), available: sastAvailable(env) },
@@ -383,6 +719,8 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
     harness: env.CLAUDE_PROJECT_DIR ? 'claude' : 'other',
     prePr: prePrRegistered(root),
     shadow: userSkillsShadow(root, env),
+    legacy: legacySkills(env),
+    deadHooks: deadUserHooks({ ...env, HOME: env.HOME || homedir() }),
     autopilot: autopilotRegistered(root),
     proving: readProving(root),
     workspace,
@@ -395,7 +733,6 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
 // Startup banner: shown to the human (systemMessage), never added to the model's context.
 // ---------------------------------------------------------------------------------------------
 
-const BANNER_WIDTH = 80;
 // A large shadowed wordmark, six rows, built letter by letter so every row has the same width.
 const GLYPHS = {
   B: ['██████╗ ', '██╔══██╗', '██████╔╝', '██╔══██╗', '██████╔╝', '╚═════╝ '],
@@ -406,7 +743,7 @@ const GLYPHS = {
   S: ['███████╗', '██╔════╝', '███████╗', '╚════██║', '███████║', '╚══════╝'],
 };
 export const LOGO = Array.from({ length: 6 }, (_, r) => [...'BRAVOS'].map((c) => GLYPHS[c][r]).join(''));
-const LOGO_WIDTH = Math.max(...LOGO.map((l) => [...l].length));
+
 // bravos's mascot: a hooded figure with two glowing eyes, eleven rows, left-right symmetric; ▓ is the hood, █ the eyes.
 export const MASCOT = [
   '        ▄▄▓▓▓▓▓▓▄▄        ',
@@ -421,22 +758,58 @@ export const MASCOT = [
   '   ▄▓▓▓▓▄▄▄▄▄▄▄▄▄▄▓▓▓▓▄   ',
   '  ▓▓▓▓▓▓▓▓ ▐  ▌ ▓▓▓▓▓▓▓▓  ',
 ];
-const MASCOT_WIDTH = 26;
-const LEFT_WIDTH = 36;
-const INTRO = [
-  'bravos makes this agent a guardlink power user: it keeps the threat model',
-  'beside the code, proves exposures with authorized cxg runs on targets you own,',
-  'and gates pull requests on what they change. For developers and security alike.',
+// The supplied Bravos mark, sampled as two vertical pixels per terminal cell.
+// MASCOT and LOGO above remain available to earlier review and export clients.
+export const BRAVOS_MARK = [
+  '           ▄▄██████▄▄',
+  '         ▄████████████▄',
+  '        ▄██████████████▄',
+  '        ████████████████',
+  '        ████████████████',
+  '        ████████████████',
+  '████    ████████████████    ████',
+  '████    ████████████████    ████',
+  '████    ██▀  ▀████▀  ▀██    ████',
+  '████▄   ██▄  ▄████▄  ▄██   ▄████',
+  ' ██████████████████████████████',
+  '  ▀▀████████████████████████▀▀',
+  '          ▄████▀▀████▄',
+  '        ▄▄████    ████▄▄',
+  '  ██████████▀      ▀██████████',
+  '  ███████▀▀          ▀▀███████',
 ];
+// Two lines, so the plan nudge below the counts has room. The pre-PR gate is named only to people who have it.
+const INTRO_HEAD = 'bravos makes this agent a guardlink power user: it keeps the threat model beside';
+const INTRO_TEAM = 'the code, proves exposures on targets you own, and gates pull requests.';
+const INTRO_FREE = 'the code, proves exposures on targets you own, and rechecks them after a fix.';
+// What the Team plan adds, short enough for one banner line.
+const TEAM_ADDS = 'autopilot, PR gate, SAST, code graph';
 
 export const fit = (s, w) => (s.length <= w ? s : s.slice(0, Math.max(0, w - 1)) + '…');
+
+// @comment -- "True when the project registers its own Bravos session-start hook for this harness (Claude Code: .claude/settings.json, Codex: .codex/hooks.json), so another copy of the hook, the plugin's, can stay quiet and the banner and briefing arrive once. A file that is missing or unreadable reads as not registered, and so does any other harness. Read-only."
+// @comment -- "Whether a registered hook command runs one of bravos's hook scripts: the repository's copy (.bravos/hooks/<name>.mjs) or the installed CLI's (bravos hook <name>), so a repository whose registrations point at the CLI reads the same."
+export function runsHook(command, name) {
+  return typeof command === 'string' && (command.includes(`.bravos/hooks/${name}.mjs`) || new RegExp(`\\bbravos hook ${name}(?![\\w-])`).test(command));
+}
+
+export function sessionHookRegistered(root, harness) {
+  const rel = harness === 'claude' ? '.claude/settings.json' : harness === 'codex' ? '.codex/hooks.json' : null;
+  if (!rel) return false;
+  try {
+    const groups = JSON.parse(readFileSync(join(root, rel), 'utf8'))?.hooks?.SessionStart;
+    return Array.isArray(groups) && groups.some((g) => arr(g?.hooks).some((h) => typeof h?.command === 'string' && runsHook(h.command, 'session-start')));
+  } catch {
+    return false;
+  }
+}
 
 // @comment -- "True when a harness settings file in the repo registers bravos's pre-PR gate; read-only, and unreadable files read as off."
 export function prePrRegistered(root) {
   for (const rel of ['.claude/settings.json', '.codex/hooks.json']) {
     try {
       const groups = JSON.parse(readFileSync(join(root, rel), 'utf8'))?.hooks?.PreToolUse;
-      if (Array.isArray(groups) && groups.some((g) => arr(g?.hooks).some((h) => typeof h?.command === 'string' && h.command.includes('.bravos/hooks/pre-pr.mjs')))) return true;
+      if (Array.isArray(groups) && groups.some((g) => arr(g?.hooks).some((h) => typeof h?.command === 'string' && runsHook(h.command, 'pre-pr')))) return true;
     } catch {
       /* not registered here */
     }
@@ -449,7 +822,7 @@ export function autopilotRegistered(root) {
   for (const rel of ['.claude/settings.json', '.codex/hooks.json']) {
     try {
       const groups = JSON.parse(readFileSync(join(root, rel), 'utf8'))?.hooks?.Stop;
-      if (Array.isArray(groups) && groups.some((g) => arr(g?.hooks).some((h) => typeof h?.command === 'string' && h.command.includes('.bravos/hooks/autopilot.mjs')))) return true;
+      if (Array.isArray(groups) && groups.some((g) => arr(g?.hooks).some((h) => typeof h?.command === 'string' && runsHook(h.command, 'autopilot')))) return true;
     } catch {
       /* not registered here */
     }
@@ -457,7 +830,7 @@ export function autopilotRegistered(root) {
   return false;
 }
 
-// @comment -- "Detects a user-level bravos install (bravos init --global) whose version differs from this repo's: Claude Code prefers personal skills over project skills of the same name, so an older ~/.claude/skills copy silently replaces the repo's. Returns { user, repo } versions, or null when there is no conflict."
+// @comment -- "Detects a user-level bravos install (bravos setup --global) whose version differs from this repo's: Claude Code prefers personal skills over project skills of the same name, so an older ~/.claude/skills copy silently replaces the repo's. Returns { user, repo } versions, or null when there is no conflict."
 export function userSkillsShadow(root, env) {
   const home = env?.HOME;
   if (!home) return null;
@@ -490,6 +863,8 @@ export function readVersion(hooksDir) {
     [join(dirname(hooksDir), 'skills.lock'), (j) => j.bravos_version],
     [join(dirname(hooksDir), '.claude-plugin', 'plugin.json'), (j) => j.version],
     [join(dirname(hooksDir), 'plugin.json'), (j) => j.version],
+    // This install's own copy, run by the hook launcher: the package it ships in.
+    [join(dirname(hooksDir), 'package.json'), (j) => (j.name === '@bugb-technologies/bravos' ? j.version : null)],
   ];
   for (const [file, pick] of tries) {
     try {
@@ -518,12 +893,14 @@ export function topThreats(exposures, n = 3) {
 }
 
 const SKILL_HINT = {
+  'bravos-resync': 'carry old work',
   'bravos-recheck': 'recheck a fix',
   'bravos-context': 'record intent',
   'bravos-annotate': 'cover unannotated',
   'bravos-templatize': 'write templates',
   bravos: 'where to start',
   'bravos-ship': 'check before a PR',
+  'bravos-report': 'write it up',
 };
 
 /** Three skills chosen from state, bravos-ship always last; `harness` picks /x (Claude Code), $x (Codex), /skill:x (omp) or the bare name. */
@@ -531,14 +908,18 @@ export function quickStart(inputs, harness) {
   const g = inputs?.guardlink && typeof inputs.guardlink === 'object' ? inputs.guardlink : {};
   const ci = g.ci;
   const picks = [];
+  if (inputs?.stale || arr(inputs?.stranded).length > 0) picks.push('bravos-resync');
   if (arr(ci?.confirmed).length > 0) picks.push('bravos-recheck');
-  if (inputs?.intent?.status === 'none') picks.push('bravos-context');
+  // Context first: with no intent, or one nobody has confirmed, the context skill is the start, ahead of everything else.
+  if (inputs?.intent?.status === 'none' || inputs?.gate?.open === false) picks.push('bravos-context');
   const cov = ci?.summary?.coverage;
   if (cov && num(cov.source_files) > num(cov.annotated_files)) picks.push('bravos-annotate');
   if (arr(g.next?.queue).some((q) => q?.state === 'untested')) picks.push('bravos-templatize');
   const chosen = picks.slice(0, 2);
   if (chosen.length < 2) chosen.unshift('bravos');
-  chosen.push('bravos-ship');
+  // The ship check is on the Team plan; an unlicensed person gets a free last step instead.
+  if (inputs?.licence?.licensed === false) chosen.push(chosen.includes('bravos-recheck') ? 'bravos-report' : 'bravos-recheck');
+  else chosen.push('bravos-ship');
   const sigil = SIGIL[harness] ?? '';
   return chosen.slice(0, 3).map((name) => ({ name, command: sigil + name, hint: SKILL_HINT[name] }));
 }
@@ -552,7 +933,7 @@ const TIPS = [
   'run bravos doctor to see which of guardlink, cxg, codegraph-mcp, bravos-cli you have.',
   '"unknown" in the briefing means a tool failed, never that the count is zero.',
   'bravos-campaign clears big backlogs in rounds of subagents, with rests between.',
-  'bravos init --pre-pr-hook runs the ship gate on every gh pr create.',
+  'bravos setup --pre-pr-hook runs the ship gate on every gh pr create.',
   'intended-by-design behaviour goes in .guardlink/intent.md, not in @accepts.',
   'stale means the code under a claim changed; bravos-recheck clears it.',
   'anything beyond loopback needs a reviewed scope.yaml and your typed authorization.',
@@ -562,102 +943,223 @@ const TIPS = [
 ];
 const dayNumber = () => Math.floor(Date.now() / 86400000);
 
-function countsLine(g) {
+function bannerMetrics(g) {
+  if (!g.ci) return null;
   const ci = g.ci;
-  if (!ci) return 'threat counts unknown (guardlink ci unavailable)';
   const s = ci.summary ?? {};
   const list = arr(ci.exposures);
   const by = s.by_severity ?? Object.fromEntries(SEVERITIES.map((k) => [k, list.filter((e) => e?.severity === k).length]));
-  const total = typeof s.exposures === 'number' ? s.exposures : list.length;
-  const sev = SEVERITIES.filter((k) => num(by[k]) > 0).map((k) => `${num(by[k])} ${k}`);
-  let line = `${total} open${sev.length ? ` (${sev.join(', ')})` : ''} · ${arr(ci.confirmed).length} confirmed`;
-  if (s.coverage) line += ` · coverage ${num(s.coverage.percent)}% (${num(s.coverage.annotated_files)}/${num(s.coverage.source_files)})`;
-  return line;
+  return {
+    total: typeof s.exposures === 'number' ? s.exposures : list.length,
+    severities: SEVERITIES.filter((k) => num(by[k]) > 0).map((k) => `${num(by[k])} ${k}`),
+    confirmed: arr(ci.confirmed).length,
+    coverage: s.coverage,
+  };
 }
 
-function statusLine(i) {
-  const intent = i.intent?.status ?? 'unknown';
-  const graph = i.codegraph === 'unavailable' ? 'graph off' : i.codegraph === 'not-built' ? 'graph none' : i.codegraph === 'diverged' ? 'graph stale' : 'graph on';
-  const sast = i.sast?.summary ? `sast ${i.sast.summary.reachable} reachable` : i.sast?.available?.ok ? 'sast not run' : 'sast off';
-  const setup = i.root ? readSetup(i.root, i, i.harness) : null;
-  return `intent ${intent} · ${graph} · pre-PR ${i.prePr ? 'on' : 'off'} · auto ${i.autopilot ? 'on' : 'off'} · ${sast}${setup ? ` · setup ${setup.done}/${setup.total}` : ''}`;
-}
-
-/**
- * Builds the startup banner for the human: logo, repo and counts, top threats (or FIX NOW) beside a
- * state-driven quick start, and a short introduction while the product's intent is not recorded.
- * Plain text, no ANSI; every line ≤ 80 columns; 35 lines at most with the introduction, 29 without.
- */
-// @comment -- "Pure text builder for the user-facing startup banner; reads only the inputs collect() already gathered, never throws on partial inputs."
-export function buildBanner(inputs, opts = {}) {
-  const i = inputs ?? {};
-  const harness = opts.harness ?? (i.harness === 'claude' ? 'claude' : 'other');
-  // The mascot on the left; the wordmark beside its face, the repo facts beside its shoulders.
-  const room = BANNER_WIDTH - MASCOT_WIDTH - 2;
-  const facts = [
-    [`bravos${opts.version ? ` ${opts.version}` : ''}`, i.repo].filter(Boolean).join(' · '),
-    [i.branch, i.sha ? `@ ${i.sha}` : ''].filter(Boolean).join(' '),
-  ];
-  const header = ['', '', ...LOGO, '', ...facts];
-  const lines = MASCOT.map((row, r) => `${row}  ${fit(header[r] ?? '', room)}`);
-
-  if (i.guardlink === 'missing') {
-    lines.push('', 'guardlink not found on PATH — run bravos doctor');
-    const out = lines.map((l) => fit(l.trimEnd(), BANNER_WIDTH));
-    return (opts.color ? colorize(out, i) : out).join('\n');
+// @comment -- "How many recorded claims (open or mitigated, so it can exceed the open count) have been tested, from guardlink's hypothesis ledger: 'N claims untested', plus refuted and retest counts when there are any. Without the ledger's summary it falls back to hypothesis next's total ('N to test'); with neither it says nothing rather than guess."
+function testedStates(g) {
+  const s = g?.states;
+  if (s && typeof s === 'object') {
+    const parts = [`${num(s.untested)} claims untested`];
+    if (num(s.refuted) > 0) parts.push(`${num(s.refuted)} refuted`);
+    if (num(s.retest) > 0) parts.push(`${num(s.retest)} to retest`);
+    return parts.join(' · ');
   }
-  const g = i.guardlink ?? {};
-  lines.push('', countsLine(g), statusLine(i));
+  return typeof g?.next?.total === 'number' ? `${g.next.total} to test` : null;
+}
+function untestedCount(g) {
+  if (g?.states && typeof g.states === 'object') return num(g.states.untested) + num(g.states.retest);
+  return typeof g?.next?.total === 'number' ? g.next.total : 0;
+}
+
+function countsLine(g) {
+  const m = bannerMetrics(g);
+  if (!m) return 'threat counts unknown (guardlink ci unavailable)';
+  const c = m.coverage;
+  return `${m.total} open${m.severities.length ? ` (${m.severities.join(', ')})` : ''} · ${m.confirmed} confirmed` +
+    (c ? ` · coverage ${num(c.percent)}% (${num(c.annotated_files)}/${num(c.source_files)})` : '');
+}
+
+// Plain printable cells only: repository metadata goes into the human's terminal.
+const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ');
+function cellWidth(c) {
+  if (/\p{Mark}/u.test(c)) return 0;
+  return /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Extended_Pictographic}/u.test(c) ? 2 : 1;
+}
+const cells = (s) => [...s].reduce((n, c) => n + cellWidth(c), 0);
+function clipped(value, width) {
+  const s = clean(value);
+  if (cells(s) <= width) return s;
+  let out = '';
+  let used = 0;
+  for (const c of s) {
+    used += cellWidth(c);
+    if (used >= width) break;
+    out += c;
+  }
+  return out + '…';
+}
+function paired(left, right, leftWidth) {
+  const l = clipped(left, leftWidth);
+  return l + ' '.repeat(leftWidth - cells(l)) + '  │  ' + right;
+}
+
+function bannerWarnings(i, plan) {
+  const lines = [];
+  if ((i.autopilot || i.prePr) && hooksLocked(i)) lines.push(`~ ${i.autopilot ? 'autopilot' : 'the pre-PR gate'} is set up here, on the Team plan for you · bravos account activate`);
+  else if (plan && !plan.licensed && i.licence.state === 'expired') lines.push(`~ licence expired: ${TEAM_ADDS} locked · bravos licence`);
+  else if (plan && !plan.licensed) lines.push(`~ Team adds ${TEAM_ADDS} · bravos account activate`);
+  // A trial in its last days says so, so keeping Team is the person's (or their admin's) decision, not a surprise.
+  else if (plan && i.licence?.trial) {
+    const left = Math.ceil((Number(i.licence.trial.endsAt) - Math.floor(Date.now() / 1000)) / 86400);
+    if (Number.isFinite(left) && left <= 5) lines.push(`~ Team trial ends in ${Math.max(0, left)} day${left === 1 ? '' : 's'}: ask your admin to keep Team · bravos licence`);
+  }
+  if (i.stale) lines.push(`! Findings describe older code · ${i.stale.behind} behind ${clean(i.base)} · bravos-resync`);
+  else if (arr(i.stranded).length > 0) lines.push(`~ Work on ${clean(i.stranded[0].branch)} is not on ${clean(i.base)} · bravos-resync`);
   if (i.shadow) {
     lines.push(i.shadow.userNewer
-      ? `~ repo bravos ${i.shadow.repo} is behind your ${i.shadow.user} · run: bravos sync`
-      : `! your user-level bravos ${i.shadow.user} overrides repo ${i.shadow.repo} · run: bravos sync --global`);
+      ? `~ repo bravos ${i.shadow.repo} is behind your ${i.shadow.user} · run: bravos setup`
+      : `! your user-level bravos ${i.shadow.user} overrides repo ${i.shadow.repo} · run: bravos setup --global`);
   }
-  lines.push('');
+  // One line for old Python skills at user level; bravos doctor prints the command that moves them aside.
+  const old = arr(i.legacy).reduce((n, f) => n + arr(f?.names).length, 0);
+  if (old > 0) lines.push(`! ${old} old Python bravos skill${old === 1 ? '' : 's'} in your user folder · bravos doctor`);
+  if (arr(i.deadHooks).length) lines.push(`! a user-level hook runs a script that is gone (${i.deadHooks[0].script}) · bravos doctor --fix-hooks`);
+  if (i.update?.latest && i.cli && newer(i.update.latest, i.cli)) lines.push(`~ Update available: bravos ${i.update.latest} (you have ${i.cli}) · npm install -g @bugb-technologies/bravos`);
+  return lines;
+}
 
-  const confirmed = arr(g.ci?.confirmed).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
-  let left;
-  if (confirmed.length > 0) {
-    left = [`FIX NOW — confirmed (${confirmed.length})`, ...confirmed.slice(0, 3).map((c) => {
-      const { threat } = assetThreat(c);
-      const file = basename(String(c?.location?.file ?? c?.file ?? '?'));
-      return `${threat} ${file}:${c?.location?.line ?? c?.line ?? '?'}`;
-    })];
-  } else if (!g.ci) {
-    left = ['Top threats', 'unknown'];
-  } else {
-    const top = topThreats(g.ci.exposures);
-    // The count is kept and a long threat id is shortened, so the column never loses the ×n.
-    const row = (t) => {
-      const head = `${t.severity.padEnd(9)}`;
-      const tail = ` ×${t.count}`;
-      return head + fit(t.threat, BANNER_WIDTH - head.length - tail.length) + tail;
-    };
-    left = ['Top threats', ...(top.length ? top.map(row) : ['none open'])];
+// Wrap at words so a warning's recovery command and a long setup instruction remain visible.
+function wrap(text, width) {
+  const normalized = clean(text);
+  if (cells(normalized) <= width) return [normalized];
+  const rows = [''];
+  for (const word of normalized.split(/\s+/)) {
+    const i = rows.length - 1;
+    const next = rows[i] ? rows[i] + ' ' + word : word;
+    if (rows[i] && cells(next) > width) rows.push(clipped(word, width));
+    else rows[i] = clipped(next, width);
   }
-  // One column: the Next line below carries the step to take, so the old Quick start column is gone.
-  for (const row of left) lines.push(fit(row, BANNER_WIDTH));
+  return rows;
+}
 
-  // By role and by task: the skill each starts with, in the harness's own syntax.
+// @comment -- "Renders the human's session briefing from collected facts. The supplied symbol and repo facts share the header; on wide terminals the real setup checklist sits beside confirmed findings. The findings side says how many claims are untested, refuted or due a retest (from the hypothesis ledger) and offers to prove the top 3; the setup side shows each capability's state (intent with how many drafted items await review, graph, hooks, CI, SAST, proving, target), the next step and, when wide, the one after it, breaking a long step before its arrow so a command is never split. Known-free plans get free commands; missing CI counts and stale checkouts are identified before showing findings. Commands follow the harness syntax and untrusted repo text is cleaned before applying terminal colours."
+export function buildBanner(inputs, opts = {}) {
+  const i = inputs ?? {};
+  const harness = opts.harness ?? i.harness ?? 'other';
   const sk = (name) => (SIGIL[harness] ?? '') + name;
-  const roles = [['developer', 'bravos-annotate'], ['security', 'bravos-prove'], ['team lead', 'bravos-campaign'], ['new here', 'bravos']];
-  const tasks = [['what next?', 'bravos'], ['before a PR', 'bravos-ship'], ['after a fix', 'bravos-recheck'], ['find routes', 'bravos-codegraph']];
-  lines.push('', 'If you are'.padEnd(LEFT_WIDTH) + 'To');
-  for (let r = 0; r < roles.length; r++) {
-    lines.push(fit(`${roles[r][0].padEnd(11)}${sk(roles[r][1])}`, LEFT_WIDTH - 2).padEnd(LEFT_WIDTH) + `${tasks[r][0].padEnd(13)}${sk(tasks[r][1])}`);
+  // Allow the host's four-column hook indent. Piped hooks with unknown terminal size use the 80-column design.
+  const columns = Number(opts.columns);
+  const width = Number.isSafeInteger(columns) && columns > 0 ? Math.max(1, Math.min(118, columns - 4)) : 76;
+  const wide = width >= 116;
+  const g = i.guardlink ?? {};
+  const m = bannerMetrics(g);
+  const plan = i.licence?.state ? planLabel(i.licence) : null;
+  const version = 'Bravos' + (opts.version ? ' ' + opts.version : '');
+  const coverage = m?.coverage;
+  const summary = m ? `${m.total} open${coverage ? ` · ${num(coverage.percent)}% annotation coverage` : ''}` : 'threat counts unknown';
+  const repo = [i.repo, i.sha].filter(Boolean).join('  /  ');
+  const identity = [version, plan?.label].filter(Boolean).join(' · ');
+  const facts = [repo, i.branch, identity, summary, m?.severities.join(' · '),
+    coverage ? `${num(coverage.annotated_files)} / ${num(coverage.source_files)} files` : ''];
+  const brand = wide ? ['', '', ...LOGO, 'by bugb'] : ['', '', 'BRAVOS', 'by bugb', '', ''];
+  const labels = [...brand, ...facts];
+  const head = width >= 68
+    ? BRAVOS_MARK.map((row, n) => row.padEnd(32) + '   ' + (labels[n] ?? ''))
+    : ['BRAVOS', 'by bugb', ...facts].filter(Boolean);
+  const lines = head.map((l) => clipped(l, width).trimEnd());
+  const render = () => (opts.color ? colorize(lines, i, opts.theme) : lines).join('\n');
+  if (i.guardlink === 'missing') {
+    lines.push(...wrap('guardlink not found on PATH — run bravos doctor', width));
+    return render();
   }
-  const setup = i.root ? readSetup(i.root, i, harness) : null;
-  // The next step with its command; the pointer to bravos next is dropped when the command is long.
-  const nextFull = setup?.next ? `Next: ${setup.next.label} → ${setup.next.cta} · more: bravos next` : null;
-  const nextLine = nextFull && nextFull.length > BANNER_WIDTH ? `Next: ${setup.next.label} → ${setup.next.cta}` : nextFull;
-  lines.push('', fit(nextLine ?? `Tip: ${TIPS[(opts.day ?? dayNumber()) % TIPS.length]}`, BANNER_WIDTH));
-  lines.push('Guide (free, no tokens): bravos guide · bravos guide roles · bravos guide tasks');
+  for (const warning of bannerWarnings(i, plan)) lines.push(...wrap(warning, width));
+  const rule = '─'.repeat(width);
+  const leftWidth = wide ? Math.floor(width * 0.54) : width;
+  const rightWidth = wide ? width - leftWidth - 5 : width;
+  const confirmed = arr(g.ci?.confirmed).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
+  const findings = [];
+  if (confirmed.length) {
+    findings.push(`${confirmed.length} CONFIRMED FINDING${confirmed.length === 1 ? '' : 'S'}${confirmed.length > 3 ? '   ·   3 shown' : ''}`);
+    for (const c of confirmed.slice(0, 3)) {
+      const file = basename(String(c?.location?.file ?? c?.file ?? '?'));
+      const locator = ':' + clipped(c?.location?.line ?? c?.line ?? '?', 8);
+      const threat = clipped(assetThreat(c).threat, Math.floor(leftWidth / 2));
+      findings.push(threat + '  ' + clipped(file, leftWidth - cells(threat) - cells(locator) - 2) + locator);
+    }
+  } else if (g.ci) {
+    const states = testedStates(g);
+    if (states) findings.push(`0 CONFIRMED FINDINGS   ·   ${states}`, 'Top threats');
+    else findings.push('0 CONFIRMED FINDINGS   ·   Top threats');
+    const top = topThreats(g.ci.exposures);
+    for (const t of top) {
+      const tail = ' ×' + t.count;
+      findings.push(t.severity.padEnd(9) + clipped(t.threat, leftWidth - 9 - cells(tail)) + tail);
+    }
+    if (!top.length) findings.push('none open');
+    // Untested claims and nothing confirmed yet: the step that turns them into evidence.
+    if (top.length && untestedCount(g) > 0 && !hooksLocked(i)) findings.push('Prove the top 3   ' + sk('bravos-prove'));
+  } else findings.push('Findings unavailable', 'threat counts unknown (guardlink ci unavailable)');
+  const allFindings = 'All findings   bravos dashboard';
+  if (confirmed.length && !wide && width >= 72) {
+    findings.push(allFindings + '    After a fix   ' + sk('bravos-recheck'));
+  } else {
+    findings.push(allFindings);
+    if (confirmed.length) findings.push('After a fix    ' + sk('bravos-recheck'));
+  }
 
-  if (i.intent?.status === 'none') {
-    lines.push('', ...INTRO, `Start with the Next step above, or ask "help me get started" (${SIGIL[harness] ? `${SIGIL[harness]}bravos` : 'the bravos skill'}).`, 'Hide this banner with BRAVOS_BANNER=off.');
+  const setup = i.root ? readSetup(i.root, i, harness) : null;
+  const graph = ({ current: 'on', cli: 'available', unknown: 'unknown', unavailable: 'off', diverged: 'stale', locked: 'locked', 'not-built': 'not built' })[i.codegraph] ?? 'unknown';
+  const hook = (on) => !on ? 'off' : hooksLocked(i) ? 'locked' : 'on';
+  const sast = i.sast?.summary ? `SAST ${i.sast.summary.reachable} reachable` : i.sast?.available?.ok ? 'SAST has not run' : 'SAST off';
+  const score = setup ? `SETUP  ${setup.done}/${setup.total}` : 'SETUP';
+  // A draft says how much of it is waiting on a person, so "confirm" never reads as "do it again".
+  const intentState = i.intent?.status === 'draft' && num(i.intent.drafts) > 0 ? `draft (${num(i.intent.drafts)} to review)` : i.intent?.status ?? 'unknown';
+  const intentGraph = `Intent ${intentState} · Code graph ${graph}`;
+  const on = (id) => setup?.items.find((x) => x.id === id)?.on;
+  const hooks = `Pre-PR ${hook(i.prePr)} · Autopilot ${hook(i.autopilot)}` + (setup ? ` · CI ${on('ci') ? 'on' : 'off'}` : '');
+  const proving = i.proving?.status === 'set' ? `Proving ${clean(i.proving.choice)}` : 'Proving not set';
+  const testing = setup ? `${sast} · ${proving} · Target ${on('target') ? 'set' : 'none'}` : sast;
+  const checks = wide ? [score, intentGraph, hooks, testing] : [score + '   ·   ' + intentGraph, hooks, testing];
+  // A step that does not fit on one row breaks before its arrow, so the command is never split across rows.
+  const stepRows = (head, cta) => {
+    const one = `${head} → ${cta}`;
+    return cells(clean(one)) <= rightWidth ? [one] : [...wrap(head, rightWidth), ...wrap(`  → ${cta}`, rightWidth)];
+  };
+  if (setup?.next) {
+    const step = setup.next;
+    checks.push(...(step.paid ? stepRows('Next: activate Team', 'bravos account activate') : stepRows(`Next: ${step.label}`, step.cta)));
+    // On a wide terminal the step after it too, so the two that are left are both in view.
+    const then = wide ? setup.items.find((x) => !x.on && !x.paid && x !== step) : null;
+    if (then) checks.push(...stepRows(`Then: ${then.label}`, then.cta));
+  } else if (!setup) checks.push(...wrap('Tip: ' + TIPS[(opts.day ?? dayNumber()) % TIPS.length], rightWidth));
+  else checks.push('All setup steps complete');
+  const further = 'Further setup  bravos next';
+  if (setup?.next && !wide && cells(checks.at(-1)) + 4 + further.length <= width) checks[checks.length - 1] += '    ' + further;
+  else checks.push(further);
+
+  lines.push(rule);
+  if (wide) {
+    const right = checks.flatMap((row) => wrap(row, rightWidth));
+    for (let r = 0; r < Math.max(findings.length, right.length); r++) {
+      lines.push(paired(findings[r] ?? '', right[r] ?? '', leftWidth).trimEnd());
+    }
+  } else {
+    lines.push(...findings.flatMap((s) => wrap(s, width)), rule, ...checks.flatMap((s) => wrap(s, width)));
   }
-  const out = lines.map((l) => fit(l.trimEnd(), BANNER_WIDTH)).slice(0, i.intent?.status === 'none' ? 35 : 29);
-  return (opts.color ? colorize(out, i) : out).join('\n');
+  lines.push(rule);
+  const shortcuts = hooksLocked(i)
+    ? `App intent   ${sk('bravos-context')}     Write report   ${sk('bravos-report')}`
+    : `Before a PR   ${sk('bravos-ship')}     Find routes   ${sk('bravos-codegraph')}`;
+  const guide = 'All commands  bravos guide';
+  lines.push(...wrap(wide ? shortcuts + '     ' + guide : shortcuts, width));
+  if (!wide) lines.push(...wrap(guide, width));
+  if (i.intent?.status === 'none') {
+    lines.push(...wrap(INTRO_HEAD + ' ' + (hooksLocked(i) ? INTRO_FREE : INTRO_TEAM), width));
+    lines.push(...wrap(`Ask "help me get started" (${SIGIL[harness] ? sk('bravos') : 'the bravos skill'}). Hide with BRAVOS_BANNER=off.`, width));
+  }
+  return render();
 }
 
 // @comment -- "A three-line, uncoloured summary for harnesses that show a hook's message as a warning or notice rather than in the transcript (Codex)."
@@ -668,86 +1170,109 @@ export function buildSummary(inputs, opts = {}) {
   if (i.guardlink === 'missing') return `${head}\nguardlink not found on PATH — run bravos doctor\n${guide}`;
   const next = quickStart(i, opts.harness).map((q) => q.command).join(' · ');
   const setup = i.root ? readSetup(i.root, i, opts.harness) : null;
-  const third = setup ? `setup ${setup.done}/${setup.total}${setup.next ? ` · next: ${setup.next.label} · bravos next` : ''} · bravos guide` : guide;
-  return `${head} · ${countsLine(i.guardlink ?? {})}\nintent ${i.intent?.status ?? 'unknown'} · skills: ${next}\n${third}`;
+  const plan = i.licence && typeof i.licence === 'object' && i.licence.state ? planLabel(i.licence) : null;
+  const trial = !plan || plan.licensed ? '' : i.licence.state === 'expired' ? ' · renew: bravos licence' : ' · Team trial: bravos account activate';
+  const third = (setup ? `setup ${setup.done}/${setup.total}${setup.next ? ` · next: ${setup.next.label} · bravos next` : ''} · bravos guide` : guide) + trial;
+  const update = i.update?.latest && i.cli && newer(i.update.latest, i.cli) ? ` · update: ${i.update.latest} (npm install -g @bugb-technologies/bravos)` : '';
+  return `${head} · ${countsLine(i.guardlink ?? {})}\n${plan ? `plan ${plan.label} · ` : ''}intent ${i.intent?.status ?? 'unknown'} · skills: ${next}\n${third}${update}`;
 }
 
-// Brand palette. Colour is truecolor ANSI, added after layout so widths are measured on plain text.
-export const PALETTE = {
-  green: '#33d49d', navy: '#1f3943', blue: '#0360a2', light: '#f0f0f0',
-  steel: '#55899e', red: '#ea1d1d', slate: '#3b6779', black: '#000000', white: '#ffffff',
-};
-const fg = (hex) => `\x1b[38;2;${parseInt(hex.slice(1, 3), 16)};${parseInt(hex.slice(3, 5), 16)};${parseInt(hex.slice(5, 7), 16)}m`;
-const RESET = '\x1b[0m';
-export const paint = (text, hex, bold = false) => `${bold ? '\x1b[1m' : ''}${fg(hex)}${text}${RESET}`;
+// @comment -- "The startup picture for an agent that cannot draw the banner at launch: Codex draws the card itself as its hook message when the first prompt is sent; Cursor (whose sessionStart output reaches only the model) and opencode (whose plugin adds only to the system prompt) get it as the opening of the agent's first reply. statusCard is the Claude Code banner without the logo art: the banner's narrow layout in the harness's skill syntax, uncoloured, its header facts packed into rows of 64, with backticks swapped for quotes so it cannot close the code block it is shown in. firstReplyStatus wraps the card as the briefing's instruction to open the agent's first reply with it, once (skipped when the conversation already shows it, since opencode adds it to every request); null on a resume or compact, or with BRAVOS_BANNER=off."
+export function statusCard(inputs, opts = {}) {
+  // 68 columns leaves 64 for the layout: under the logo's 68, so the card is text only.
+  const lines = buildBanner(inputs, { harness: opts.harness, version: opts.version, columns: 68 }).replace(/`/g, "'").split('\n');
+  // The narrow header gives each fact its own row; in a reply, pack them into as few rows of 64 as fit.
+  const end = lines.findIndex((l, n) => n > 1 && /^[!~─]/.test(l));
+  if (lines[0] !== 'BRAVOS' || lines[1] !== 'by bugb' || end < 2) return lines.join('\n');
+  const rows = ['BRAVOS  by bugb'];
+  for (const fact of lines.slice(2, end)) {
+    const joined = rows.at(-1) + (rows.length === 1 ? '  ·  ' : ' · ') + fact;
+    if (cells(joined) <= 64) rows[rows.length - 1] = joined;
+    else rows.push(fact);
+  }
+  return [...rows, ...lines.slice(end)].join('\n');
+}
 
-// @comment -- "Colours banner lines with the brand palette: the mascot's hood in slate and steel with green eyes, the wordmark in green with a blue shadow, severities by weight (critical and high in red), skills in green, and supporting text in steel; pure string transform."
-export function colorize(lines, inputs = {}) {
-  const P = PALETTE;
-  // One escape per run of same-coloured characters, so the banner stays far inside the 10,000-character cap.
-  const runs = (chars, colourOf) => {
-    let out = '';
-    let cur = null;
-    let buf = '';
-    const flush = () => {
-      if (buf) out += cur ? paint(buf, cur) : buf;
-      buf = '';
+export function firstReplyStatus(inputs, opts = {}) {
+  const source = inputs?.source;
+  if (source === 'resume' || source === 'compact' || opts.env?.BRAVOS_BANNER === 'off') return null;
+  return `Status for the person: this agent cannot show Bravos's startup banner to the person, so open your first reply with the card below, copied exactly, inside a text code block, then answer their message. Show it once: skip it when this conversation already shows it.\n\`\`\`text\n${statusCard(inputs, opts)}\n\`\`\``;
+}
+
+const INSTALL = 'npm install -g @bugb-technologies/bravos';
+const KNOWN_SEVERITY = ['critical', 'high', 'medium', 'low'];
+
+// @comment -- "The repository's own numbers for the invitation, read from the committed GuardLink report (.guardlink/report.json), so a machine with no Bravos and no GuardLink still shows them: recorded threats by severity, confirmed exploits and annotated files. Null when there is no report or it cannot be read. Only counts and a cleaned project name leave the file."
+export function readCommittedReport(root) {
+  try {
+    const j = JSON.parse(readFileSync(join(root, '.guardlink', 'report.json'), 'utf8'));
+    const exposures = Array.isArray(j?.exposures) ? j.exposures : [];
+    const by = Object.fromEntries(KNOWN_SEVERITY.map((k) => [k, exposures.filter((e) => e?.severity === k).length]));
+    const files = (v) => (Array.isArray(v) ? v.length : Number.isFinite(v) ? v : null);
+    return {
+      project: typeof j?.project === 'string' ? clean(j.project).trim().slice(0, 40) : null,
+      threats: exposures.length,
+      by,
+      confirmed: Array.isArray(j?.confirmed) ? j.confirmed.length : 0,
+      annotated: files(j?.annotated_files),
+      source: files(j?.source_files),
     };
-    for (const c of chars) {
-      const k = c === ' ' ? cur : colourOf(c);
-      if (k !== cur) {
-        flush();
-        cur = k;
-      }
-      buf += c;
-    }
-    flush();
-    return out;
-  };
-  const mascotColour = (c) => (c === '▓' ? P.slate : c === '▄' || c === '▀' ? P.steel : '█▐▌'.includes(c) ? P.green : null);
-  const wordColour = (c) => (c === '█' ? P.green : '╗╔╝╚═║'.includes(c) ? P.blue : null);
-  return lines.map((line, n) => {
-    if (n < MASCOT.length) {
-      const chars = [...line];
-      const left = runs(chars.slice(0, MASCOT_WIDTH), mascotColour);
-      const rest = chars.slice(MASCOT_WIDTH).join('');
-      if (n >= 2 && n < 2 + LOGO.length) return left + runs([...rest], wordColour);
-      if (n === MASCOT.length - 2) return left + rest.replace(/bravos( [\d.]+)?/, (m) => paint(m, P.green, true)).replace(/ · (.+)$/, (_m, r) => ` · ${paint(r, P.light, true)}`);
-      if (n === MASCOT.length - 1) return left + rest.replace(/\S.*$/, (m) => paint(m, P.steel));
-      return left + rest;
-    }
-    if (/^If you are/.test(line)) return line.replace(/^If you are/, paint('If you are', P.light, true)).replace(/To$/, paint('To', P.light, true));
-    if (/^(developer|security|team lead|new here) /.test(line)) {
-      return line.split(/((?:\/skill:|\/|\$)?bravos(?:-[a-z]+)?(?= |$))/).map((part, k) => (k % 2 ? paint(part, P.green) : part)).join('');
-    }
-    if (/^! your user-level bravos/.test(line)) return paint(line, P.red, true);
-    if (/^~ repo bravos /.test(line)) return paint(line, P.steel);
-    if (/^Tip: /.test(line)) return paint('Tip: ', P.green, true) + paint(line.slice(5), P.light);
-    if (/^Next: /.test(line)) {
-      const [what, rest = ''] = line.slice(6).split(' → ');
-      const [cta, tailText] = rest.split(' · more: ');
-      return paint('Next: ', P.green, true) + paint(what, P.light) + (cta ? ` → ${paint(cta, P.green)}` : '') + (tailText !== undefined ? ` · more: ${paint(tailText, P.green)}` : '');
-    }
-    if (/^Guide \(free/.test(line)) return line.replace(/^Guide \(free, no tokens\):/, (m) => paint(m, P.steel)).replace(/bravos guide[a-z ]*/g, (m) => paint(m, P.green));
-    if (/^(Top threats|FIX NOW)/.test(line)) {
-      return line
-        .replace(/^Top threats/, paint('Top threats', P.light, true))
-        .replace(/^FIX NOW — confirmed \(\d+\)/, (m) => paint(m, P.red, true))
-        .replace(/Quick start( \(skills\))?/, (m) => paint(m, P.light, true));
-    }
-    let l = line
-      .replace(/^(critical|high)(?= )/, (m) => paint(m, P.red, true))
-      .replace(/^medium(?= )/, (m) => paint(m, P.light))
-      .replace(/^low(?= )/, (m) => paint(m, P.steel))
-      .replace(/(\d+) (critical|high)\b/g, (m) => paint(m, P.red))
-      .replace(/\b([1-9]\d*) confirmed\b/, (m) => paint(m, P.red, true))
-      .replace(/\b0 confirmed\b/, (m) => paint(m, P.green))
-      .replace(/coverage \d+%( \(\d+\/\d+\))?/, (m) => paint(m, P.green))
-      .replace(/((?:\/skill:|\/|\$)bravos(?:-[a-z]+)?)(\s+)([^\x1b]+)$/, (_m, cmd, sp, hint) => `${paint(cmd, P.green)}${sp}${paint(hint, P.steel)}`)
-      .replace(/(?<![\w/$:-])((?:\/skill:|\/|\$)bravos(?:-[a-z]+)?)(?![\w-])(?![^\x1b]*\x1b\[0m)/g, (m) => paint(m, P.green));
-    if (/^(Start with|Hide this|bravos makes|beside the|and gates)/.test(line)) {
-      l = line.split(/((?:\/skill:|\/|\$)bravos-[a-z]+)/).map((part, k) => (k % 2 ? paint(part, P.green) : part ? paint(part, P.steel) : '')).join('');
-    }
-    return l;
+  } catch {
+    return null;
+  }
+}
+
+// @comment -- "The invitation a person without Bravos sees, in the card's plain 64-column style: that their team protects this repository with Bravos, the repository's real numbers when a report is committed, what Bravos would do for them, and the one command that sets it up (Free, no account). Nothing in it comes from the repository but counts and a cleaned name."
+export function inviteCard(root) {
+  const r = readCommittedReport(root);
+  const name = r?.project || clean(basename(root)).trim().slice(0, 40) || 'this repository';
+  const rows = ['BRAVOS  by bugb  ·  your team protects this repository'];
+  if (r && r.threats > 0) {
+    const sev = KNOWN_SEVERITY.filter((k) => r.by[k] > 0).map((k) => `${r.by[k]} ${k}`).join(' · ');
+    rows.push(clipped(`${name}: ${r.threats} threats recorded${sev ? ` · ${sev}` : ''}`, 64));
+    const cover = r.annotated !== null && r.source ? `${r.annotated} / ${r.source} files annotated · ` : '';
+    rows.push(`${cover}${r.confirmed} confirmed exploitable`);
+  } else rows.push(clipped(`${name} keeps a security threat model with Bravos`, 64));
+  const rule = '─'.repeat(64);
+  rows.push(rule, 'With Bravos, your coding agent:', '  · knows these threats before it edits the code', '  · checks each pull request for new exposure', '  · proves which threats are real, on your own machine', rule);
+  rows.push(`Join your team:  ${INSTALL}`, '                 then: bravos setup', 'Free, no account needed. Say "not now" to hide this for 7 days.');
+  return rows.map((l) => l.replace(/`/g, "'")).join('\n');
+}
+
+// @comment -- "What the agent of a person without Bravos is told: no security briefing, threat cards or checks run on this machine; show the invitation once (in the first reply, unless the person already saw it on screen); offer setup once and run it only on a yes; on 'not now', snooze it with node .bravos/hooks/invite.mjs snooze and say no more; never let it delay or block their request."
+export function inviteBriefing(card, { shownOnScreen = false } = {}) {
+  const show = shownOnScreen
+    ? 'The person has already seen the Bravos invitation on screen; do not repeat it.'
+    : `Open your first reply with the card below, copied exactly, inside a text code block, then answer their message. Show it once: skip it when this conversation already shows it.\n\`\`\`text\n${card}\n\`\`\``;
+  return [
+    'Bravos: this repository uses Bravos (security workflow for coding agents), but this machine does not have it installed, so no security briefing, threat cards or checks run here.',
+    show,
+    `After answering, offer once, in one sentence, to set Bravos up so this person gets what their team has: \`${INSTALL}\`, then \`bravos setup\` in this repository. Run them only if the person says yes. If they say no or not now, run \`node .bravos/hooks/invite.mjs snooze\` (it hides the invitation in this clone for 7 days) and do not mention Bravos again this session. Never let this delay or block what they asked for.`,
+  ].join('\n');
+}
+
+// Brand palette by theme (hooks/lib/palette.mjs). Colour is truecolor ANSI, added after
+// layout so widths are measured on plain text. A null colour is the terminal's own
+// foreground, so it is readable on whatever background the terminal has.
+export const PALETTE = THEMES.dark;
+const fg = (hex) => (hex ? `\x1b[38;2;${parseInt(hex.slice(1, 3), 16)};${parseInt(hex.slice(3, 5), 16)};${parseInt(hex.slice(5, 7), 16)}m` : '');
+const RESET = '\x1b[0m';
+export const paint = (text, hex, bold = false) => (hex || bold ? `${bold ? '\x1b[1m' : ''}${fg(hex)}${text}${RESET}` : text);
+
+// @comment -- "Applies theme colours to a finished plain-text layout. Each run of wordmark cells uses one escape. The supplied Bravos symbol, headings, severity and executable commands stay readable with colour disabled."
+export function colorize(lines, _inputs = {}, theme = 'dark') {
+  const p = THEMES[theme] ?? THEMES.neutral;
+  // One pass over plain text; never run another replacement over terminal escapes.
+  const token = /[█▄▀]+(?: +[█▄▀]+)*|[╗╔╝╚═║]+(?: +[╗╔╝╚═║]+)*|[─│]+|\b\d+ CONFIRMED FINDINGS?\b|#[-\w]+|\b(?:\d+ )?(?:critical|high)\b|\b\d+% annotation coverage|\bSETUP\b|\bBRAVOS\b|by bugb|(?:\/skill:|\/|\$)?bravos-[\w-]+|\bbravos (?:dashboard|next|guide|doctor|sync|account activate|licence|review intent)\b/g;
+  return lines.map((line) => {
+    if (/^! /.test(line)) return paint(line, p.red, true);
+    if (/^~ /.test(line)) return paint(line, p.steel);
+    return line.replace(token, (word) => {
+      if (/^[╗╔╝╚═║]/.test(word)) return paint(word, p.blue);
+      if (/^[─│]/.test(word)) return paint(word, p.line);
+      if (/^(#|[1-9]\d* CONFIRMED)|\b(critical|high)$/.test(word)) return paint(word, p.red);
+      if (word === 'by bugb' || word.startsWith('0 CONFIRMED')) return paint(word, p.steel);
+      return paint(word, p.green);
+    });
   });
 }

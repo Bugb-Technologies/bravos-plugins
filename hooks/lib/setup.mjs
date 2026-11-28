@@ -8,9 +8,18 @@ const SIGIL = { claude: '/', codex: '$', omp: '/skill:', opencode: '/' };
 /** A skill the person can invoke: /bravos-x, $bravos-x, /skill:bravos-x, or "the bravos-x skill" elsewhere. */
 const skill = (name, harness) => (SIGIL[harness] ? `${SIGIL[harness]}${name}` : `the ${name} skill`);
 
-// @comment -- "Builds the nine setup items in dependency order: the code graph first (a machine step every later skill reads), then intent (people), coverage (annotate reads intent and the graph), SAST (reads the annotations), how findings are proven and a test target (needed to test), then the gates (autopilot, pre-PR, CI). Each has its done-state, what it unlocks and how, with skills in the harness syntax. bravos assumes a licensed bravos-cli, so a missing one is a to-do, not 'not available'."
+/** How a person without a licence starts one; the same words the plan line uses. */
+export const TRIAL = 'bravos account activate starts a 30-day Team trial, no card';
+
+// @comment -- "True when this person's licence is known and does not cover the paid hooks (autopilot, pre-PR gate): a repo can register them for everyone, but each one checks the licence of whoever runs it, so for this person they do nothing. An unknown licence (inputs without one) is not locked, which keeps older callers' readings."
+export function hooksLocked(i) {
+  return i?.licence?.licensed === false;
+}
+
+// @comment -- "Builds the nine setup items in dependency order: the code graph first (a machine step every later skill reads), then intent (people), coverage (annotate reads intent and the graph), SAST (reads the annotations), how findings are proven and a test target (needed to test), then the gates (autopilot, pre-PR, CI). Each has its done-state, what it unlocks and how, with skills in the harness syntax. A drafted intent whose questions are on disk is sent to the intake page (bravos review intent), since only a person can confirm it. bravos assumes a licensed bravos-cli, so a missing one is a to-do, not 'not available'."
 export function readSetup(root, i = {}, harness = 'other') {
   const coverage = Number(i.guardlink?.ci?.summary?.coverage?.percent);
+  const reviewable = i.intent?.status === 'draft' && existsSync(join(root, '.guardlink', 'intent-draft.json'));
   const items = [
     {
       id: 'graph',
@@ -18,15 +27,22 @@ export function readSetup(root, i = {}, harness = 'other') {
       label: i.codegraph === 'not-built' ? 'rebuild the code graph for this commit' : 'build the code graph',
       cta: `say "build the code graph"`,
       unlocks: 'every later step reads it: real routes for intent, reach for annotate, call paths for templates, callers for rechecks',
-      how: `${i.codegraph === 'not-built' ? 'bravos has no graph for this commit (it keys a graph to the commit it was built at); ' : ''}ask "build the code graph" (${skill('bravos-codegraph', harness)}): the agent builds it with bravos graph build . --scip no-exec (no tokens, a few minutes; bravos setup first if bravos is missing, with your go-ahead) and asks it through bravos graph, no reconnect needed`,
+      how: i.codegraph === 'not-built' && i.graphBuild ? 'bravos is building it in the background now (no tokens, a few minutes): nothing to run; ask the graph again shortly' : `${i.codegraph === 'not-built' ? 'bravos has no graph for this commit (it keys a graph to the commit it was built at); ' : ''}ask "build the code graph" (${skill('bravos-codegraph', harness)}): the agent builds it with bravos graph build . --scip no-exec (no tokens, a few minutes; bravos setup first if bravos is missing, with your go-ahead) and asks it through bravos graph, no reconnect needed`,
     },
     {
       id: 'intent',
-      on: i.intent?.status && i.intent.status !== 'none',
-      label: 'record what the app intends',
-      cta: skill('bravos-context', harness),
+      // Done when a named person confirmed the intent, or declined. A draft nobody confirmed is not done: annotation
+      // goes on against the draft meanwhile, and this item keeps asking a person to confirm it. Callers that do not
+      // pass the gate (older ones) keep the earlier reading: any intent at all.
+      on: i.gate && typeof i.gate.open === 'boolean' ? i.gate.open : !!(i.intent?.status && i.intent.status !== 'none'),
+      label: i.intent?.status === 'draft' ? 'confirm what the app intends' : 'record what the app intends',
+      // A draft with its questions on disk is the person's to review on the intake page; drafting again would not
+      // confirm anything. With no draft questions (an older draft), the context skill writes them first.
+      cta: reviewable ? 'bravos review intent' : skill('bravos-context', harness),
       unlocks: 'severities judged against what the software is meant to do and which attackers are in scope',
-      how: `ask "learn what this app intends" (${skill('bravos-context', harness)})`,
+      how: reviewable
+        ? `the agent drafted it; confirm or correct the drafted answers on the intake page: bravos review intent (a few minutes; the agent never confirms for you)`
+        : `ask "learn what this app intends" (${skill('bravos-context', harness)})`,
     },
     {
       id: 'coverage',
@@ -58,37 +74,38 @@ export function readSetup(root, i = {}, harness = 'other') {
       label: 'set up a test target',
       cta: skill('bravos-env', harness),
       unlocks: 'exposures can be tested for real instead of argued about',
-      how: `ask "bring up a test target" (${skill('bravos-env', harness)}); bravos sync --scope writes the loopback-only starter`,
+      how: `ask "bring up a test target" (${skill('bravos-env', harness)}); bravos setup --scope writes the loopback-only starter`,
     },
     {
       id: 'autopilot',
-      on: !!i.autopilot,
+      // Registered in the repo is not on for this person: without a licence the hook answers nothing.
+      on: !!i.autopilot && !hooksLocked(i),
       label: 'turn on autopilot',
-      cta: 'bravos sync --autopilot',
+      cta: i.autopilot && hooksLocked(i) ? 'bravos account activate' : 'bravos setup --autopilot',
       unlocks: 'annotations and rechecks happen at the end of each turn without being asked',
-      how: 'bravos sync --autopilot (cheap; fine to switch on early)',
+      how: i.autopilot && hooksLocked(i) ? `installed in this repo, but on the Team plan for you: ${TRIAL}` : 'bravos setup --autopilot (cheap; fine to switch on early)',
     },
     {
       id: 'prepr',
-      on: !!i.prePr,
+      on: !!i.prePr && !hooksLocked(i),
       label: 'turn on the pre-PR gate',
-      cta: 'bravos sync --pre-pr-hook',
+      cta: i.prePr && hooksLocked(i) ? 'bravos account activate' : 'bravos setup --pre-pr-hook',
       unlocks: 'no pull request goes out with undisclosed exposure or a confirmed exploit',
-      how: 'bravos sync --pre-pr-hook (autopilot turns it on too)',
+      how: i.prePr && hooksLocked(i) ? `installed in this repo, but on the Team plan for you: ${TRIAL}` : 'bravos setup --pre-pr-hook (autopilot turns it on too)',
     },
     {
       id: 'ci',
       on: existsSync(join(root, '.github', 'workflows', 'bravos-pr-gate.yml')),
       label: 'add the CI gate and nightly',
-      cta: 'bravos sync --ci',
+      cta: 'bravos setup --ci',
       unlocks: 'the whole team is gated, and upkeep runs while laptops are closed',
-      how: 'bravos sync --ci, then commit .github/workflows/',
+      how: 'bravos setup --ci, then commit .github/workflows/',
     },
   ].map((x) => ({ ...x, on: !!x.on }));
   // Paid steps on an unlicensed machine say so in their `how` and are never the next step: the score
   // counts what the person can do today, and the plan line (briefing, doctor, watch) says how to change it.
   const licensed = !!i.licence?.licensed;
-  const paid = { sast: 'SAST', autopilot: 'autopilot', prepr: 'the pre-PR gate', ci: 'the CI gate and nightly' };
+  const paid = { graph: 'the code graph', sast: 'SAST', autopilot: 'autopilot', prepr: 'the pre-PR gate', ci: 'the CI gate and nightly' };
   for (const x of items) {
     if (!licensed && x.id in paid && !x.on) {
       x.paid = true;

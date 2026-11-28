@@ -1,0 +1,272 @@
+// @comment -- "Security decision records at edit time (records part two). Before an edit: the first edit in a session to a file an adopted record covers is refused once, with the record's id, path, adopters, rules and not-a-bug list, so the agent reads the decision before it changes the code; the next attempt goes through. After an edit: a new exposure of a record rule's threat, or a removed check of one, is a card for the developer and a line for the agent; and, from the first session, the first edit of a module the ledger says needs a record and has none gets one line per module per session (security-relevant code outside the ledger, or with no ledger yet, one line per file per session). Everything here only reads the repository and writes one small session file under the git directory; any failure means allow and say nothing."
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { logicalFile, touchedFiles } from './cards.mjs';
+import { moduleForFile, readLedger } from './ledger.mjs';
+import { adoptedRecords, allRecords, recordsForFile, ruleOfThreat } from './records.mjs';
+
+const SESSION = /^[A-Za-z0-9._-]{1,128}$/;
+const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_KEPT = 2000;
+export const SESSION_SCHEMA = 'bravos.records-session/v1';
+
+// ---------------------------------------------------------------------------------------------
+// Per-session state: which covered files this session has been shown its record for, and which
+// uncovered files it was told have no record.
+// ---------------------------------------------------------------------------------------------
+
+// @comment -- "Where a session's records state lives: under the git directory (never committed, nothing a repository ships can set it), one file per session; null for a session id that is not a plain token, so a payload cannot name a path."
+export function sessionFile(commonDir, sessionId) {
+  if (!commonDir || typeof sessionId !== 'string' || !SESSION.test(sessionId) || sessionId.startsWith('.')) return null;
+  return join(commonDir, 'bravos', 'records-session', `${sessionId}.json`);
+}
+
+export function readSession(commonDir, sessionId) {
+  const file = sessionFile(commonDir, sessionId);
+  const empty = { read: {}, noRecord: {} };
+  if (!file) return empty;
+  try {
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    return j?.schema === SESSION_SCHEMA ? { read: obj(j.read), noRecord: obj(j.noRecord) } : empty;
+  } catch {
+    return empty;
+  }
+}
+
+// @comment -- "Writes a session's records state atomically (temporary file, then rename), 0600 in a 0700 folder, bounded in size. A failure to write is swallowed: at worst a record is shown again."
+export function writeSession(commonDir, sessionId, state) {
+  const file = sessionFile(commonDir, sessionId);
+  if (!file) return null;
+  const trim = (o) => Object.fromEntries(Object.entries(o).slice(-MAX_KEPT));
+  try {
+    mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify({ schema: SESSION_SCHEMA, read: trim(state.read), noRecord: trim(state.noRecord) }) + '\n', { mode: 0o600 });
+    renameSync(tmp, file);
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which threat stands for which record rule
+// ---------------------------------------------------------------------------------------------
+
+// @comment -- "The definitions file GuardLink reads (.guardlink/config.json names it, else any .guardlink/definitions.*). Read-only, bounded."
+function definitionsText(root) {
+  let names = [];
+  try {
+    const c = JSON.parse(readFileSync(join(root, '.guardlink', 'config.json'), 'utf8'));
+    if (typeof c?.definitions === 'string' && /^[\w.-]+$/.test(c.definitions)) names = [c.definitions];
+  } catch {
+    /* no config */
+  }
+  if (!names.length) {
+    try {
+      names = readdirSync(join(root, '.guardlink')).filter((n) => /^definitions\.[a-z]+$/.test(n));
+    } catch {
+      names = [];
+    }
+  }
+  return names
+    .map((n) => {
+      try {
+        const abs = join(root, '.guardlink', n);
+        return statSync(abs).size <= MAX_BYTES ? readFileSync(abs, 'utf8') : '';
+      } catch {
+        return '';
+      }
+    })
+    .join('\n');
+}
+
+// @comment -- "Each threat the definitions give a record reference (record:SDR-n), mapped to that record's rule: the rule its description starts with ('SDR-3 R1: …'), or, when the description names none and the record has exactly one enforced rule, that rule. A threat that names no rule of a record with several is left out."
+export function ruleThreats(root, records) {
+  const out = new Map();
+  for (const line of definitionsText(root).split('\n')) {
+    if (!/@threat\b/.test(line)) continue;
+    const id = /\(#([\w.-]+)\)/.exec(line)?.[1];
+    if (!id) continue;
+    const refs = [...line.matchAll(/\brecord:(SDR-[1-9][0-9]{0,3})\b/gi)].map((m) => `record:${m[1]}`);
+    const description = /--\s*"((?:[^"\\]|\\.)*)"/.exec(line)?.[1] ?? '';
+    const hit = ruleOfThreat({ refs, description }, records);
+    if (hit) out.set(id, hit);
+  }
+  return out;
+}
+
+// @comment -- "The tool input with each absolute file path resolved to its real path (for a file that does not exist yet, its folder's), so a path through a link (a symlinked checkout, macOS /tmp and /var) matches the repository root git reports. Only the path fields agents use (file_path, notebook_path, filePath, path, Path, target_file, TargetFile, paths) are touched; anything unresolvable is left as it was."
+export function realInput(toolInput) {
+  if (!toolInput || typeof toolInput !== 'object') return toolInput;
+  const real = (p) => {
+    if (typeof p !== 'string' || !isAbsolute(p)) return p;
+    try {
+      return realpathSync(p);
+    } catch {
+      try {
+        return join(realpathSync(dirname(p)), basename(p));
+      } catch {
+        return p;
+      }
+    }
+  };
+  const out = { ...toolInput };
+  for (const k of ['file_path', 'notebook_path', 'filePath', 'path', 'Path', 'target_file', 'TargetFile']) if (k in toolInput) out[k] = real(toolInput[k]);
+  if (Array.isArray(toolInput.paths)) out.paths = toolInput.paths.map(real);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Before an edit
+// ---------------------------------------------------------------------------------------------
+
+/** How a record came to bind, in a few words: approved on the default branch, or adopted by the people who typed their names. */
+export const approvedHow = (r) => (r.approval?.via === 'main' ? `approved on ${r.approval.ref}` : `adopted by ${(r.adopters ?? []).map((a) => a.by).join(', ') || 'nobody named'}`);
+
+/** A record as the agent is shown it before its first edit: id, file, how it was approved, each rule and what is not a bug. */
+export function recordBrief(r) {
+  return [
+    `${r.id} (${r.module}) governs this code: ${r.file}, ${approvedHow(r)}.`,
+    `Decision: ${r.decision}`,
+    ...r.rules.map((x) => `${x.id} (${x.kind}): ${x.text}`),
+    ...r.notABug.map((x) => `Not a bug: ${x}`),
+  ].join('\n');
+}
+
+// @comment -- "The decision before one edit. The files it would touch (a sidecar counts as its source file) that an adopted record covers and this session has not yet been shown: refuse once, naming each record in full, and mark the files shown so the next attempt goes through. No adopted record, no session id, nothing covered or everything already shown: allow. Returns the refusal text (or null) and the state to keep."
+export function guardDecision({ root, toolInput, state, records }) {
+  const adopted = records ?? adoptedRecords(root);
+  if (!adopted.length) return { refuse: null, state };
+  const files = touchedFiles(root, realInput(toolInput)).map(logicalFile);
+  const first = new Map();
+  for (const f of files) {
+    if (state.read[f]) continue;
+    for (const r of recordsForFile(adopted, f)) {
+      if (!first.has(r.id)) first.set(r.id, { record: r, files: [] });
+      first.get(r.id).files.push(f);
+    }
+  }
+  if (!first.size) return { refuse: null, state };
+  const now = new Date().toISOString();
+  const read = { ...state.read };
+  for (const { files: fs } of first.values()) for (const f of fs) read[f] = now;
+  const shown = [...first.values()];
+  const refuse = [
+    `Bravos stopped this edit once: ${[...new Set(shown.flatMap((x) => x.files))].join(', ')} ${shown.length === 1 ? 'is' : 'are'} covered by an adopted security decision record, the team's standard for this code. Read it before you change anything here:`,
+    '',
+    ...shown.map((x) => recordBrief(x.record)).join('\n\n').split('\n'),
+    '',
+    'Then make the edit again; it will go through. Follow the rules, and treat what is listed as not a bug as intended. If the change you were asked for goes against a rule, do not make it: tell the person which rule, how it was approved, and ask whether they want the decision changed. A changed record binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal); you cannot approve or adopt it.',
+  ].join('\n');
+  return { refuse, state: { ...state, read } };
+}
+
+// ---------------------------------------------------------------------------------------------
+// After an edit
+// ---------------------------------------------------------------------------------------------
+
+function read(root, rel) {
+  try {
+    const abs = join(root, rel);
+    return statSync(abs).isFile() && statSync(abs).size <= MAX_BYTES ? readFileSync(abs, 'utf8') : null;
+  } catch {
+    return null;
+  }
+}
+
+function head(root, rel) {
+  const r = spawnSync('git', ['show', `HEAD:${rel}`], { cwd: root, encoding: 'utf8', timeout: 3000, maxBuffer: MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.status === 0 ? r.stdout : '';
+}
+
+const EXPOSES_ANY = /@exposes\s+(\S+)\s+to\s+#([\w.-]+)[^"\n]*?(?:--\s*"((?:[^"\\]|\\.)*)")?/i;
+const MITIGATES_ANY = /@mitigates\s+(\S+)\s+against\s+#([\w.-]+)/i;
+
+// @comment -- "What an edit did to the record rules: in each touched file (and a source file's sidecar), an @exposes of a rule's threat whose line is not in the last commit is a break; an @mitigates of a rule's threat that the last commit had and the file no longer has is a removed check. Reads the files and git's HEAD copy only. A check removed from code whose annotation stays, or from code annotated in a sidecar the edit did not touch, is not seen here: the rule's test and bravos rules are what catch those."
+export function ruleChanges(root, files, threats) {
+  if (!threats.size) return [];
+  const out = [];
+  for (const rel of files) {
+    const now = read(root, rel);
+    if (now === null) continue;
+    const before = head(root, rel);
+    const had = new Set(before.split('\n').map((l) => l.trim()));
+    const has = new Set(now.split('\n').map((l) => l.trim()));
+    now.split('\n').forEach((line, n) => {
+      const m = EXPOSES_ANY.exec(line);
+      if (!m || had.has(line.trim()) || !threats.has(m[2])) return;
+      const { record, rule } = threats.get(m[2]);
+      out.push({ kind: 'break', record, rule, file: logicalFile(rel), line: rel === logicalFile(rel) ? n + 1 : null, description: (m[3] ?? '').replace(/\\"/g, '"').slice(0, 300) });
+    });
+    for (const line of before.split('\n')) {
+      const m = MITIGATES_ANY.exec(line);
+      if (!m || has.has(line.trim()) || !threats.has(m[2])) continue;
+      const { record, rule } = threats.get(m[2]);
+      out.push({ kind: 'removed', record, rule, file: logicalFile(rel), line: null, description: '' });
+    }
+  }
+  return out;
+}
+
+/** The key a record card is shown once under, in the cards' seen file. */
+export const recordCardKey = (c) => `record|${c.kind}|${c.record.id}|${c.rule.id}|${c.file}`;
+
+// @comment -- "A record card for the developer's terminal: which rule, of which record and who adopted it, where, and what to do. Text from annotations and records is already cleaned to one line by the records library."
+export function renderRecordCard(c) {
+  const where = `${c.file}${c.line ? `:${c.line}` : ''}`;
+  const head = c.kind === 'break' ? `${c.record.id} ${c.rule.id} broken in ${where}` : `${c.record.id} ${c.rule.id}: its check was removed from ${where}`;
+  return [
+    `┌ ${head}`,
+    `│ "${c.rule.text}"`,
+    `│ ${c.record.module}, ${approvedHow(c.record)} (${c.record.file})`,
+    `└ Fix the code, or the record's owner changes the record and the new text is approved.`,
+  ].join('\n');
+}
+
+// @comment -- "What the agent is told about record cards: say it now, in plain words, before going on; a change the person still insists on stays recorded as an open exposure with @audit, never accepted, and bravos rules shows the rule as unguarded until the code or the record changes."
+export function recordAgentLine(cards) {
+  const said = cards.map((c) => `${c.record.id} ${c.rule.id} ("${c.rule.text}") ${c.kind === 'break' ? `is broken in ${c.file}` : `lost its check in ${c.file}`}`).join('; ');
+  return `This edit goes against an adopted security decision record: ${said}. Tell the person now, in plain words, which rule and how it was approved, and ask whether they want the decision changed (edit the record in a pull request a code owner reviews, or a person adopts the new text with bravos records adopt <id> at their own terminal) before you go on. If they insist on the change, keep it recorded as an open @exposes of the rule's threat with @audit (never @accepts); bravos rules shows the rule as unguarded until the code or the record changes.`;
+}
+
+const RELEVANT = /@(?:exposes|mitigates|handles|flows|boundary|assumes|validates)\b/;
+
+// @comment -- "The no-record nudge after an edit, never a block, from the first session. With a module ledger: the first edit in a session to a module the ledger marks as needing a record, which has none, gets one line naming the module, once per module per session; an optional module, or one with a record (even a draft), gets nothing. A file no ledger module covers, or a repository with no ledger yet, falls back to the code-with-claims rule: a file that already carries security claims and that no record covers gets one line, once per file per session. Neither needs an adopted record anywhere in the repository any more. The person can switch it off (bravos prefs set nudge off)."
+export function uncoveredFiles(root, files, state, records = allRecords(root), ledger = readLedger(root, { records, review: false, files: [] })) {
+  const out = [];
+  const modules = [];
+  const noRecord = { ...state.noRecord };
+  const at = new Date().toISOString();
+  for (const rel of files) {
+    const logical = logicalFile(rel);
+    if (logical.startsWith('.guardlink/') || logical.startsWith('.bravos/')) continue;
+    if (recordsForFile(records, logical).length) continue;
+    const m = ledger.exists ? moduleForFile(ledger.modules, logical) : null;
+    if (m) {
+      const key = `module:${m.key}`;
+      if (m.needs !== 'yes' || m.records.length || noRecord[key]) continue;
+      noRecord[key] = at;
+      modules.push({ name: m.name, paths: m.paths, file: logical });
+      continue;
+    }
+    if (noRecord[logical]) continue;
+    const text = read(root, logical) ?? '';
+    const side = read(root, `.guardlink/annotations/${logical}.gal`) ?? '';
+    if (!RELEVANT.test(text) && !RELEVANT.test(side)) continue;
+    noRecord[logical] = at;
+    out.push(logical);
+  }
+  return { files: out, modules, state: { ...state, noRecord } };
+}
+
+// @comment -- "What the agent is told for a module without a record: the module, that the company's principles and the application's rules still apply, and one offer to make in a line: draft a record after this change, or keep to the principles alone. A record holds only what was decided for this module, so the agent is told not to copy principles into one. It never blocks the task."
+export const moduleNudgeLine = (modules) => {
+  const named = modules.map((m) => `${m.name} (${m.paths.join(', ')})`).join('; ');
+  return `${modules.length === 1 ? 'This edit is in a module' : 'This edit touches modules'} the module ledger (.guardlink/records/README.md) marks as making security decisions, with no security decision record yet: ${named}. The company's principles (.guardlink/principles.md) and the application's rules (.guardlink/intent.md) still apply here. Tell the person in one line and offer: draft a record for ${modules.length === 1 ? 'it' : 'them'} after this change (bravos-records), or keep to the principles alone. A record holds only what was decided for one module, so do not copy principles into it. Carry on with the task: this does not block it, and it is said once per module per session.`;
+};
+
+export const noRecordLine = (files) =>
+  `No security decision record covers ${files.join(', ')}, though ${files.length === 1 ? 'it carries' : 'they carry'} security claims. The company's principles and the application's rules still apply. Look for a written decision (bravos context list, docs/, .guardlink/intent.md); if there is none, tell the developer in one line and offer to draft a record (bravos-records), or to map the application's modules first (bravos records ledger propose) when there is no ledger. Carry on with the task: this does not block it.`;

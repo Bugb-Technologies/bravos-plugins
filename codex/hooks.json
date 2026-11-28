@@ -11,6 +11,29 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "r=\"$(git rev-parse --show-toplevel 2>/dev/null)\"; if [ -n \"$r\" ] && [ -d \"$r/.guardlink/records\" ] && command -v bravos >/dev/null 2>&1; then bravos hook record-guard --harness codex --plugin; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/cards.mjs\" --harness codex",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
