@@ -42,7 +42,7 @@ export const _setTrustedKeysForTests = (keys) => {
 };
 
 /** What this product gates on a Team (or higher) licence; everything else is free. */
-export const PAID_FEATURES = ['pre-pr', 'ci', 'schedule', 'workspace', 'campaign', 'sast', 'codegraph'];
+export const PAID_FEATURES = ['pre-pr', 'ci', 'schedule', 'workspace', 'campaign', 'sast', 'codegraph', 'principles'];
 export const PAID_FEATURE_LABELS = {
   'pre-pr': 'the pre-PR gate',
   ci: 'CI and nightly workflows',
@@ -51,6 +51,7 @@ export const PAID_FEATURE_LABELS = {
   campaign: 'campaigns',
   sast: 'SAST',
   codegraph: 'the code graph',
+  principles: 'security design principles',
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -441,6 +442,19 @@ export function planLine(v, now = Math.floor(Date.now() / 1000)) {
   if (v.trial) return `Plan: Team (trial, ${days(v.trial.endsAt - now)} days left) — everything is unlocked until ${date(v.trial.endsAt)} · ${ACCOUNT_UPGRADE} to keep it`;
   if (v.state === 'grace') return `Plan: ${tierName} · ${v.seats} seat${v.seats === 1 ? '' : 's'} · expired ${date(v.expiresAt)}, in grace until ${date(v.graceUntil)} — renew at ${ACCOUNT_LICENCES}`;
   return `Plan: ${tierName} · ${v.seats} seat${v.seats === 1 ? '' : 's'} · renews ${date(v.expiresAt)}`;
+}
+
+// @comment -- "The short plan label for one-line places (the banner beside the mascot, Codex's summary, the watch header): Free, Team trial with days left, Team with seats (and grace), or expired. Never throws on a partial record; anything it cannot read is Free."
+export function planLabel(v, now = Math.floor(Date.now() / 1000)) {
+  if (!v || typeof v !== 'object') return { label: 'Free', licensed: false };
+  const tier = typeof v.tier === 'string' && v.tier ? v.tier.charAt(0).toUpperCase() + v.tier.slice(1) : 'Free';
+  if (v.licensed) {
+    if (v.trial) return { label: `${tier} trial · ${days(Number(v.trial.endsAt) - now) || 0}d left`, licensed: true };
+    const seats = Number.isFinite(v.seats) ? ` · ${v.seats} seat${v.seats === 1 ? '' : 's'}` : '';
+    return { label: `${tier}${seats}${v.state === 'grace' ? ' · in grace' : ''}`, licensed: true };
+  }
+  if (v.state === 'expired') return { label: `${tier} · expired`, licensed: false };
+  return { label: 'Free', licensed: false };
 }
 
 // @comment -- "What a gate says when a paid feature is asked for without the licence for it: what the feature does, that it is on the Team plan, and the two ways to get it. Never silent, never a stack trace."

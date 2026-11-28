@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// @comment -- "Entry for bravos-annotate: gathers git diff, guardlink worklist/coverage and open PRs via read-only spawnSync calls, runs pickSlice and prints bravos.slice/v2 JSON (coverage, coverage_detail, batches, tiers); dependency-free, copied verbatim into target repos."
+// @comment -- "Entry for bravos-annotate: gathers git diff, guardlink worklist/coverage and open PRs via read-only spawnSync calls, runs pickSlice and prints bravos.slice/v2 JSON (coverage, coverage_detail, batches, tiers); dependency-free, copied into target repos with its annotations turned into plain comments."
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
+import { contextGate } from './lib/gate.mjs';
 import { pickSlice } from './lib/pick.mjs';
 
 /** Read-only spawnSync wrapper (no shell, timeout, bounded buffer); mirrors hooks/lib/briefing.mjs runJson. */
@@ -57,19 +58,32 @@ const opts = parseArgs(process.argv.slice(2));
 const cwd = process.cwd();
 const notes = [];
 
+// @comment -- "The intake's state (none, draft, confirmed, declined) rides along in the output so the annotation pass can say it is working against a draft. It never stops the pick: a new repository gets a threat model from its first session, and the person is asked to confirm what the product is for meanwhile."
+const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+const gate = contextGate(top.status === 0 && top.stdout.trim() ? top.stdout.trim() : cwd);
+// The intake informs and never blocks: files are picked whatever its state, and an unconfirmed one is said in the notes.
+if (!gate.open) notes.push(gate.message);
+
 let base = opts.base;
 if (!base) {
   const r = spawnSync('git', ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { cwd, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
   base = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : 'origin/main';
 }
 
-let changed = [];
-const d = spawnSync('git', ['diff', '--name-only', '--diff-filter=ACMR', `${base}...HEAD`], { cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-if (d.error || d.status !== 0) {
-  const why = d.error ? (d.error.code ?? d.error.message) : (d.stderr || '').trim().split('\n')[0] || `exited ${d.status}`;
-  notes.push(`git diff failed: ${why}`);
-} else {
-  changed = d.stdout.split('\n').filter(Boolean);
+// @comment -- "Review committed changes since the merge base and what is on disk, including the index and nonignored untracked files. Git's NUL-terminated path output preserves spaces and newlines. A missing remote base still permits reviewing local changes."
+const gitOptions = { cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
+const ancestor = spawnSync('git', ['merge-base', '--', base, 'HEAD'], gitOptions);
+const from = ancestor.status === 0 ? ancestor.stdout.trim() : 'HEAD';
+if (ancestor.status !== 0) notes.push('no merge base for ' + base + '; reviewing changes since HEAD and untracked files');
+const changed = new Set();
+for (const args of [
+  ['diff', '--name-only', '-z', '--no-renames', from, '--'],
+  ['ls-files', '-z', '--others', '--exclude-standard'],
+]) {
+  const result = spawnSync('git', args, gitOptions);
+  if (result.status === 0) {
+    for (const path of result.stdout.split('\0')) if (path) changed.add(path);
+  } else notes.push('git ' + args[0] + ' failed: ' + (result.error?.code ?? result.status));
 }
 
 const un = runJson('guardlink', ['unannotated', '--json'], { cwd });
@@ -114,7 +128,7 @@ const picked = pickSlice({
   worklist: worklistPaths,
   annotated: paths(un.json?.annotated),
   excluded: paths(un.json?.excluded),
-  changed,
+  changed: [...changed],
   inFlight,
   ownedDirs: [],
   generated,
@@ -127,6 +141,7 @@ process.stdout.write(
   JSON.stringify({
     schema: 'bravos.slice/v2',
     base,
+    context: { state: gate.state, confirmed: gate.open },
     n: opts.deep ? 'unbounded' : n,
     mode: opts.deep ? 'deep' : 'slice',
     diff: picked.diff,

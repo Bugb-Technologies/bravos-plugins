@@ -6,6 +6,37 @@
         "command": "node hooks/session-start.mjs --harness agy",
         "timeout": 30
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/workspace-hook.mjs record-guard --harness agy --plugin",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/cards.mjs --harness agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node hooks/cards.mjs --harness agy --deliver",
+        "timeout": 5
+      }
     ]
   }
 }

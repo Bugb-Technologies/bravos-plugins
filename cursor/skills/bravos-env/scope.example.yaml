@@ -1,7 +1,8 @@
-# bravos starter scope for cxg pentest — loopback only.
+# bravos starter scope for cxg scan — loopback only.
 #
-# Copy to .guardlink/scope.yaml, commit it, and get it reviewed in a PR before any run.
-# Full field reference: `cxg pentest scope-init -o /tmp/reference-scope.yaml`.
+# Copy to .guardlink/scope.yaml and commit it. An automatic run needs it merged to the default
+# branch; a run against a host that is not loopback needs it reviewed in a PR first.
+# cxg reads it through `cxg scan --scope-file`; each field below is explained where it is set.
 #
 # This starter allows only the read-mostly methods, a small budget, and no disposable-host
 # grants, so destructive probe classes stay limited to a loopback target. Widening any of
