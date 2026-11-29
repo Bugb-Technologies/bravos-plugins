@@ -1,6 +1,6 @@
 # Bravos plugins
 
-Bravos 1.27.0 for the coding agent you already use. Each plugin carries the same 18
+Bravos 1.28.0 for the coding agent you already use. Each plugin carries the same 18
 skills and the guardlink MCP server; the session-start briefing loads by itself
 where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
