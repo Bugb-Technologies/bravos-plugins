@@ -23,7 +23,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -d \"${CLAUDE_PROJECT_DIR}/.guardlink/records\" ] && command -v bravos >/dev/null 2>&1; then bravos hook record-guard --harness claude --plugin; fi",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-guard-entry.mjs\" --harness claude --plugin",
             "timeout": 10
           }
         ]

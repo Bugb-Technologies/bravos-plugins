@@ -1,6 +1,6 @@
 {
   "name": "bravos",
-  "version": "1.28.0",
+  "version": "1.28.1",
   "description": "Bravos makes your coding agent work the threat model (guardlink), authorized pentests (cxg), the code graph and SAST, with the evidence kept in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
   "author": {
     "name": "BugB Technologies",
@@ -20,6 +20,29 @@
     "skills"
   ],
   "displayName": "Bravos",
+  "engines": {
+    "claude-code": ">=2.1.328"
+  },
+  "network": {
+    "hosts": [
+      "account.bugb.io",
+      "github.com",
+      "api.github.com",
+      "registry.npmjs.org",
+      "crates.io",
+      "index.crates.io",
+      "static.crates.io",
+      "pub-e89c47f816b54f5c8e6c54335574be9b.r2.dev",
+      "api.anthropic.com",
+      "api.openai.com",
+      "generativelanguage.googleapis.com",
+      "openrouter.ai",
+      "api.deepseek.com",
+      "localhost",
+      "127.0.0.1",
+      "[::1]"
+    ]
+  },
   "documentationUrl": "https://docs.bugb.io/bravos/",
   "supportUrl": "https://www.bugb.io/contact",
   "privacyPolicyUrl": "https://www.bugb.io/privacy",
