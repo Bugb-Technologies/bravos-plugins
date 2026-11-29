@@ -1,10 +1,32 @@
 # Bravos plugins
 
-Bravos 1.28.0 for the coding agent you already use. Each plugin carries the same 18
-skills and the guardlink MCP server; the session-start briefing loads by itself
-where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
+Bravos 1.28.1 for the coding agent you already use. Each plugin carries the same 18
+skills and the guardlink MCP registration. The plugin ships hook scripts where
+supported; the session-start briefing loads by itself where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
 shows threat and record cards after an edit.
+
+**External toolchain required.** The plugin registers `guardlink mcp` over stdio;
+it does not bundle the GuardLink server executable. The plugin installer installs
+only the skills, hook scripts and MCP registration, not Bravos or its external
+CLIs. You install the Bravos toolchain separately: `bravos` and `guardlink`
+must be available on PATH, as must `cxg` for pentesting. After installing Bravos, run
+`bravos setup --tools -y` to install GuardLink and cxg, or install those CLIs by
+hand. The code graph, when used, is a separate Bravos-managed bundle installed by
+`bravos setup` (or a manual `codegraph-mcp` on PATH); it is not bundled in the
+plugin. This plugin registers only GuardLink; repository setup can additionally
+register cxg and the code graph when installed.
+
+**Claude Code version:** requires Claude Code >=2.1.328. The manifest declares
+this minimum in `engines.claude-code` and includes `network.hosts`, introduced
+in that version. This allowed-domain list is disclosure metadata, not a firewall:
+it neither allows nor blocks traffic. The manifest lists concrete default hosts,
+including loopback test targets. User-authorized remote test targets, custom
+model/registry/account endpoints and artifact download URLs returned by the portal
+cannot be enumerated in this static list. Claude rejects a bare `*` host entry.
+The list is therefore not an exhaustive inventory of configured destinations.
+It does not authorize requests to any host. Non-loopback testing still requires
+the scope and typed authorization described below.
 
 **First, install the CLI** (Node 20 or newer). The skills drive it:
 
@@ -30,7 +52,7 @@ hooks and MCP wiring for every agent it finds, and commits them with the code.
 ## Where data goes
 
 Bravos runs on your machine. Its skills, its session hook and the CLI they call
-reach only these places:
+can reach these destinations (some features are optional):
 
 - **account.bugb.io:**
   - `bravos account activate` signs this machine in once, in the browser. The
@@ -40,18 +62,32 @@ reach only these places:
     every few days: the session hook or the CLI sends the machine's secret, and the
     portal records the time, your CLI version and a one-way digest of your IP
     address. Licences for CI and licences imported from a file are never renewed.
-  - `bravos setup` downloads the SAST analyzer and the code graph with your licence.
+  - `bravos setup` downloads the SAST analyzer and the code graph with your licence,
+    using artifact download URLs returned by the portal.
 
   Your licence and machine details go there; your code does not.
-- **GitHub:** the session briefing uses `gh`, if it is installed and signed in, to
-  list open pull requests in your repository. The CI workflows `bravos setup --ci`
+- **GitHub (github.com and api.github.com by default):** the session briefing uses
+  `gh`, if it is installed and signed in, to list open pull requests in your repository. The CI workflows `bravos setup --ci`
   writes run on GitHub Actions in your own repository.
 - **A test target you own:** `bravos-prove` and `bravos-recheck` send test
   requests through cxg. Loopback by default; any other host only with a reviewed
-  `.guardlink/scope.yaml` and your own typed authorization naming it.
-- **A model API, only if you agree:** cxg can generate probes through a model API
-  you configure. The skill asks before it spends.
-- **npm and crates.io:** `bravos setup --tools` installs guardlink and cxg.
+  `.guardlink/scope.yaml` and your own typed authorization naming it. Loopback
+  includes `localhost`, `127.0.0.1` and `[::1]`; authorized targets can have any host.
+- **A model API, only if you agree:** GuardLink's optional model-provider defaults
+  are `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`,
+  `openrouter.ai` and `api.deepseek.com`. Local models and custom base URLs are
+  configurable; cxg can also use a model API you configure to generate probes.
+  The skill asks before it spends; requests can include code or threat-model context.
+- **npm and crates.io (installation, separately invoked by you):**
+  `bravos setup --tools` installs guardlink and cxg through `registry.npmjs.org`,
+  `index.crates.io` and `static.crates.io`. Source-build pins can also fetch GitHub.
+  The session briefing checks `registry.npmjs.org` for Bravos updates.
+- **Optional desktop notifier:** with notifications enabled on macOS, Bravos setup
+  downloads its signed notifier from `pub-e89c47f816b54f5c8e6c54335574be9b.r2.dev`.
+
+Configured registries, GitHub Enterprise, account origins, model base URLs and
+artifact mirrors can use other hosts. None of these dependencies is installed by
+the plugin installer itself.
 
 The threat model, test results and reports stay in your repository. Bugb keeps
 nothing from your sessions.
