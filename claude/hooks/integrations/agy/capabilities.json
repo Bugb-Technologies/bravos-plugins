@@ -1,0 +1,74 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "agy",
+  "name": "Antigravity",
+  "supported": true,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "SessionStart hook: injectSteps",
+    "resume": null,
+    "compact": null
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": "invoke_subagent tool; .agents/agents"
+  },
+  "background": {
+    "value": "beside",
+    "mechanism": "async subagents (/tasks)"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "Stop: decision continue with a reason"
+  },
+  "personMessage": {
+    "value": false,
+    "mechanism": "only an errorMessage step reaches the person, not the model"
+  },
+  "notifications": {
+    "hook": false,
+    "mechanism": "none documented"
+  },
+  "wired": {
+    "file": ".agents/hooks.json",
+    "format": "agy-hooks",
+    "events": [
+      "SessionStart",
+      "PreToolUse",
+      "PreInvocation"
+    ]
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://antigravity.google/docs/hooks.md",
+      "https://antigravity.google/docs/subagents.md"
+    ],
+    "live": {
+      "date": "2026-11-29",
+      "version": "agy 1.4.12",
+      "seen": {
+        "sessionStart": "live (after a fix)",
+        "subagents": "live: invoke_subagent is listed"
+      },
+      "notes": [
+        "a systemMessage step carrying metadata panics agy 1.4.12's hook caller and is dropped, though the docs' example has one; Bravos sent metadata, so its briefing never reached the model until this fix",
+        "the prompt must be attached to -p (-p=\"\u2026\") when other flags follow"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "whether SessionStart fires on resume or compaction",
+      "a forum report that Stop and PostToolUse never fire on IDE 1.107 for Windows"
+    ]
+  }
+}

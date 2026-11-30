@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readProving } from './proving.mjs';
+import { skillName } from './integrations.mjs';
 
 export const CARDS_SCHEMA = 'bravos.cards/v1';
 const SEVERITY = { critical: 'critical', p0: 'critical', high: 'high', p1: 'high' };
@@ -140,7 +141,7 @@ function wrap(text, width) {
 // @exposes #threat-cards to #terminal-escape-injection [low] cwe:CWE-150 -- "renderCard() and agentLine() draw the description, threat and asset ids that newExposures() read from a file's @exposes line, text anyone who can edit the repository controls, into the developer's terminal and the agent's context"
 // @mitigates #threat-cards against #terminal-escape-injection using #printable-text-only -- "clean() removes control, bidirectional and invisible characters and caps the length before any annotation text is drawn"
 export function renderCard(x, { target = false, harness = 'claude', width = 58 } = {}) {
-  const k = (n) => (harness === 'claude' ? `/${n}` : n);
+  const k = (n) => skillName(harness, n);
   const sev = x.severity === 'critical' ? 'CRITICAL' : 'HIGH';
   const where = `${clean(x.file, 120)}${x.line ? `:${x.line}` : ''}`;
   const body = [
@@ -160,7 +161,7 @@ export function renderCard(x, { target = false, harness = 'claude', width = 58 }
 // @comment -- "What the agent is told for the new cards: raise each in this reply, in plain words, and recommend confirming it now; never confirm, refute or accept it itself."
 export function agentLine(cards, { target = false, harness = 'claude' } = {}) {
   if (!cards.length) return '';
-  const k = (n) => (harness === 'claude' ? `/${n}` : n);
+  const k = (n) => skillName(harness, n);
   const list = cards.map((x) => `${x.severity} ${clean(x.threat, 60)} on ${clean(x.asset, 60)} (${clean(x.file, 120)}${x.line ? `:${x.line}` : ''})`).join('; ');
   const how = target ? `${k('bravos-prove')} on the recorded target` : `${k('bravos-env')} to set up a target (the person types their own authorization), then ${k('bravos-prove')}`;
   return `Bravos threat card${cards.length === 1 ? '' : 's'} shown to the person: ${list}. In this reply, say in plain words what ${cards.length === 1 ? 'it is' : 'they are'} and recommend confirming ${cards.length === 1 ? 'it' : 'them'} now with ${how}. Only a real test confirms or refutes a threat, and only a named person accepts one: never write @confirmed or @accepts.`;

@@ -1,0 +1,74 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "claude",
+  "name": "Claude Code",
+  "supported": true,
+  "skills": {
+    "invoke": "slash"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "SessionStart hook: hookSpecificOutput.additionalContext",
+    "resume": true,
+    "compact": true
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": "Agent tool; .claude/agents"
+  },
+  "background": {
+    "value": "beside",
+    "mechanism": "background subagents and Bash"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "Stop: decision block with a reason"
+  },
+  "personMessage": {
+    "value": true,
+    "mechanism": "systemMessage (a banner in the terminal; the desktop app and IDE extensions show it in the agent's reply)"
+  },
+  "notifications": {
+    "hook": true,
+    "mechanism": "Notification hook; desktop notifications"
+  },
+  "wired": {
+    "file": ".claude/settings.json",
+    "format": "claude-settings",
+    "events": [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PreToolUse",
+      "PostToolUse",
+      "Stop"
+    ]
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://code.claude.com/docs/en/hooks",
+      "https://code.claude.com/docs/en/sub-agents"
+    ],
+    "live": {
+      "date": "2026-11-29",
+      "version": "2.1.332",
+      "seen": {
+        "sessionStart": "live",
+        "subagents": "live: the Agent tool is listed"
+      },
+      "notes": [
+        "the briefing and the capability wording reached the model in print mode (claude -p)"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "whether systemMessage is shown on SessionStart and Stop in every surface"
+    ]
+  }
+}

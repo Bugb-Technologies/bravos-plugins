@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { newer } from './update-check.mjs';
+import { can } from './integrations.mjs';
 
 export const COACH_SCHEMA = 'bravos.coach/v1';
 /** The reminders, in the order they are given when several apply. */
@@ -56,7 +57,8 @@ export function coachFacts(i) {
     top: queue.slice(0, 3).map((q) => ({ threat: String(q?.threat ?? ''), asset: String(q?.asset ?? ''), file: String(q?.file ?? ''), line: num(q?.line), state: String(q?.state ?? '') })),
     target: i?.proving?.status === 'set' && !!i?.proving?.target,
     licensed: i?.licence?.licensed === true ? true : i?.licence?.licensed === false ? false : null,
-    harness: i?.harness === 'claude' ? 'claude' : 'other',
+    // How skills are named to this agent (its capabilities), kept as the record's 'claude' or 'other' so earlier records read the same.
+    harness: can(i?.harness, 'slashSkills') ? 'claude' : 'other',
   };
 }
 
@@ -121,6 +123,7 @@ const where = (t) => `${t.threat}${t.asset ? ` on ${t.asset}` : ''}${t.file ? ` 
 export function coachTurn({ record, prompt, dashboard = null, modelChangedAt = 0, head = null, versions = {} }) {
   if (!record?.facts) return { text: '', record, topics: [] };
   const f = record.facts;
+  // The record keeps 'claude' for an agent whose skills are slash commands (coachFacts), so older records read the same.
   const k = (n) => (f.harness === 'claude' ? `/${n}` : n);
   const raised = new Set(record.raised);
   const lines = [];

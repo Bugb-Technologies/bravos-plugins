@@ -1,0 +1,187 @@
+// @comment -- "Each scanner finding's one state, the same everywhere it is counted (the dashboard, bravos sast status, the briefing): New (found, not yet tested), Testing (a replay of its threat is running now), Confirmed (a test reproduced it), Not exploitable (a test tried and was refused; the control that stopped it is named), By design (an adopted decision record makes it the product), Not reached (nothing leads to it, or a test fixture), Could not test (the newest replay of its threat ended could not test, with the reason). Built only from what is already recorded: the newest SAST run, the threat model export, GuardLink's hypothesis ledger (the caller passes it, or null), the replay lock in the git folder and the replay receipts under the Bravos home. Never writes; a fact that cannot be read leaves the finding New rather than guessing."
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { readModel, sarifCwes, triageFinding } from './sast-link.mjs';
+import { findingByDesign, latestRun } from './sast.mjs';
+import { allRecords } from './records.mjs';
+import { SCALES, effectiveSeverity, sarifFor, sarifSeverities } from './severity.mjs';
+
+const arr = (v) => (Array.isArray(v) ? v : []);
+
+/** The states in the order a reader works through them, with their words on the page. */
+export const STATES = Object.freeze([
+  ['confirmed', 'Confirmed'],
+  ['testing', 'Testing'],
+  ['new', 'New'],
+  ['could-not-test', 'Could not test'],
+  ['not-exploitable', 'Not exploitable'],
+  ['by-design', 'By design'],
+  ['not-reached', 'Not reached'],
+]);
+
+// @comment -- "Which repository a replay record belongs to. Receipts live machine-wide under the Bravos home and name their kit by its path in the repository, which another repository can share (kit names come from the threat). A record counts for this repository only when its repository fingerprint (the root commit, written since this change) is one of this repository's root commits, or its checkout commit is in this repository's object store (one git cat-file --batch-check for all of them), which keeps clones and worktrees of one project together. A record with neither counts for none."
+export function repoFingerprint(root) {
+  const r = spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000 });
+  return r.status === 0 ? String(r.stdout).split('\n').filter((x) => /^[0-9a-f]{40}$/.test(x)).sort()[0] ?? null : null;
+}
+export function ownRecords(root, records) {
+  const roots = new Set(String(spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000 }).stdout ?? '').split('\n').filter(Boolean));
+  const checkouts = [...new Set(records.map((r) => r?.checkout).filter((c) => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c)))];
+  const known = new Set();
+  if (checkouts.length) {
+    const out = spawnSync('git', ['cat-file', '--batch-check'], { cwd: root, input: checkouts.join('\n') + '\n', encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024 });
+    for (const line of String(out.stdout ?? '').split('\n')) { const [sha, type] = line.split(' '); if (type === 'commit') known.add(sha); }
+  }
+  return records.filter((r) => (typeof r?.repo === 'string' && roots.has(r.repo)) || (typeof r?.checkout === 'string' && known.has(r.checkout)));
+}
+
+/** GuardLink's hypothesis ledger (guardlink hypothesis list --json), or null when it cannot be read. */
+export function readLedger(root, env = process.env) {
+  const r = spawnSync('guardlink', ['hypothesis', 'list', '--json'], { cwd: root, env, encoding: 'utf8', timeout: 60000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const doc = JSON.parse(r.stdout);
+    return doc?.ledger === 'present' && Array.isArray(doc.records) ? doc.records : null;
+  } catch {
+    return null;
+  }
+}
+
+// @comment -- "Every exposure claim GuardLink knows, with its key, place, severity and state, whether or not a ledger file exists yet (with none, every claim reads untested). readLedger is null then; this is what links a claim to its test and its finding before the first test is recorded. Null when GuardLink cannot answer."
+export function readClaims(root, env = process.env) {
+  const r = spawnSync('guardlink', ['hypothesis', 'list', '--json'], { cwd: root, env, encoding: 'utf8', timeout: 60000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const doc = JSON.parse(r.stdout);
+    return Array.isArray(doc?.records) ? doc.records : null;
+  } catch {
+    return null;
+  }
+}
+
+// The controls the threat model names against each asset and threat (its @mitigates), for the Not exploitable line.
+function controls(root) {
+  const out = new Map();
+  try {
+    const doc = JSON.parse(readFileSync(join(root, '.guardlink', 'report.json'), 'utf8'));
+    for (const m of arr(doc?.mitigations)) {
+      const k = `${m?.asset}|${m?.threat}`;
+      if (!out.has(k)) out.set(k, []);
+      if (m?.control) out.get(k).push({ control: String(m.control), file: typeof m?.location?.file === 'string' ? m.location.file.replace(/^\.\//, '') : null });
+    }
+  } catch { /* no export */ }
+  return out;
+}
+// The controls for one claim: those written in its own file when there are any, else every control on its asset and threat.
+const controlsFor = (all, link) => { const list = all.get(`${link.asset}|${link.threat}`) ?? []; const own = list.filter((m) => m.file && m.file === link.file); return [...new Set((own.length ? own : list).map((m) => m.control))]; };
+
+// @comment -- "What the replay tooling says about each claim right now: the claims a running replay is testing (the lock in the git folder names its kits' claim keys while its process lives), and each claim's newest receipt (under the Bravos home's replay evidence), kept when it ended could not test or not recorded with a reason."
+export function replayFacts(root, env = process.env) {
+  const testing = new Set();
+  const latest = new Map();
+  try {
+    const gitDir = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root, encoding: 'utf8', timeout: 10000 }).stdout.trim();
+    const lock = join(gitDir, 'bravos-replay.lock');
+    const pid = Number(readFileSync(join(lock, 'pid'), 'utf8'));
+    let alive = false;
+    try { process.kill(pid, 0); alive = true; } catch (e) { alive = e?.code === 'EPERM'; }
+    if (alive) for (const k of arr(JSON.parse(readFileSync(join(lock, 'claims.json'), 'utf8')))) testing.add(String(k));
+  } catch { /* no replay running */ }
+  const evidence = join(env.BRAVOS_HOME || join(homedir(), '.bravos'), 'replay-evidence');
+  const found = [];
+  const consider = (r) => { found.push(r); };
+  const keep = (r) => {
+    if (typeof r?.claimKey !== 'string' || typeof r?.at !== 'string') return;
+    const prev = latest.get(r.claimKey);
+    if (!prev || prev.at < r.at) latest.set(r.claimKey, { at: r.at, recorded: !!r.recorded, observed: r.observed ?? null, reason: typeof r.reason === 'string' ? r.reason.slice(0, 300) : null, kit: typeof r.kit === 'string' ? r.kit : null, grant: typeof r.grant === 'string' ? r.grant : null });
+  };
+  try {
+    for (const run of readdirSync(evidence)) {
+      const dir = join(evidence, run);
+      if (run === 'could-not-test') {
+        for (const f of readdirSync(dir)) { try { const r = JSON.parse(readFileSync(join(dir, f), 'utf8')); for (const k of arr(r?.claimKeys)) consider({ ...r, claimKey: k, recorded: false }); } catch { /* skip */ } }
+        continue;
+      }
+      if (!/^replay-/.test(run)) continue;
+      for (const kit of readdirSync(dir)) {
+        const file = join(dir, kit, 'receipt.json');
+        if (!existsSync(file) || statSync(file).size > 1024 * 1024) continue;
+        try { consider(JSON.parse(readFileSync(file, 'utf8'))); } catch { /* skip */ }
+      }
+    }
+  } catch { /* no evidence yet */ }
+  // Only this repository's records: another repository's could share a claim key (a fork, a copied annotation).
+  for (const r of ownRecords(root, found)) keep(r);
+  return { testing, latest };
+}
+
+// @comment -- "The state of each finding in the newest run, by finding id, and the counts the headline gives: how many findings, how many can be reached (reached code or infrastructure, a dependency whose vulnerable function is called, a secret outside tests), how many in each state. A linked finding's state is its own claim's (the ledger record at that annotation's place, never another claim on the same asset and threat): its Confirmed (or retest, confirmed before the code changed) wins over By design, then refuted is Not exploitable, a running replay is Testing, a newest receipt that ended could not test is Could not test, anything else is New."
+export function findingStates(root, { ledger = null, env = process.env, run = latestRun(root) } = {}) {
+  if (!run) return null;
+  const model = readModel(root);
+  const cwes = sarifCwes(join(root, '.bravos', 'sast', run.name));
+  // Each finding's effective severity (hooks/lib/severity.mjs), the one the view and the pre-PR gate use: a live key critical, a dead one low, a dependency at its advisory's rating.
+  const sarif = sarifSeverities(join(root, '.bravos', 'sast', run.name));
+  const bySeverity = Object.fromEntries(SCALES.map((k) => [k, 0]));
+  const mitigations = controls(root);
+  const facts = replayFacts(root, env);
+  let decisions = [];
+  try { decisions = allRecords(root); } catch { decisions = []; }
+  const byId = new Map();
+  const counts = Object.fromEntries(STATES.map(([k]) => [k, 0]));
+  let total = 0;
+  let reached = 0;
+  for (const f of arr(run.report?.findings)) {
+    const t = triageFinding(f, model, cwes);
+    if (t.kind === 'set-aside') continue;
+    total += 1;
+    const id = String(f?.finding_id ?? '');
+    const severity = effectiveSeverity(f, sarifFor(sarif, f)).ranked;
+    let state;
+    let detail = null;
+    let claim = null;
+    if (t.kind === 'not-reached' || t.kind === 'fixture') {
+      state = 'not-reached';
+      detail = t.kind === 'fixture' ? 'a secret in a test or fixture folder' : String(t.reason ?? 'not reached from any entry point').slice(0, 300);
+    } else {
+      reached += t.reach === 'unknown' ? 0 : 1;
+      const designed = f?.finding_class === 'secret' ? null : findingByDesign(decisions, f);
+      // The ledger record of the one claim this finding links to: the same asset and threat at the annotation's own place (its origin, else its code location). An analyzer join names no place: it takes the pair's record only when exactly one claim has that pair.
+      const pair = t.link && ledger ? ledger.filter((r) => r?.asset === t.link.asset && r?.threat === t.link.threat) : [];
+      const at = (r, file, line) => file && Number.isInteger(line) && String(r?.file ?? '').replace(/^\.\//, '') === file && r?.line === line;
+      let rec = t.link ? pair.find((r) => at(r, t.link.originFile, t.link.originLine)) ?? pair.find((r) => at(r, t.link.file, t.link.line)) ?? null : null;
+      let ambiguous = false;
+      if (!rec && t.link?.via === 'join') { if (pair.length === 1) rec = pair[0]; else ambiguous = pair.length > 1; }
+      claim = rec?.key ?? null;
+      const latest = rec ? facts.latest.get(rec.key) ?? null : null;
+      const control = () => { const named = controlsFor(mitigations, t.link); return named.length ? `refused; the threat model's control for it: ${named.join(', ')}` : 'a test tried and was refused'; };
+      // Its own claim's Confirmed wins over By design: a by-design guard that a test broke is a real bug (the 1.27.0 gate's rule).
+      if (rec?.state === 'confirmed') { state = 'confirmed'; detail = designed ? `a test reproduced it, though a decision record makes it by design (${designed.label}): its guard is broken` : 'a test reproduced it'; }
+      else if (rec?.state === 'retest') { state = 'confirmed'; detail = 'confirmed before; the code changed since, so replay it'; }
+      else if (designed) { state = 'by-design'; detail = designed.label; }
+      else if (rec?.state === 'refuted') { state = 'not-exploitable'; detail = control(); }
+      else if (rec && facts.testing.has(rec.key)) state = 'testing';
+      else if (latest && !latest.recorded && latest.reason && /could not test/i.test(latest.reason)) { state = 'could-not-test'; detail = latest.reason; }
+      else { state = 'new'; detail = ambiguous ? 'joined to more than one claim on its asset and threat, so its own test is not known' : t.link ? 'in the threat model, not tested yet' : t.reach === 'unknown' ? 'not in the threat model yet; reach not known' : 'not in the threat model yet'; }
+      byId.set(id, { state, detail, claim, severity, threat: t.link?.threat ?? null, asset: t.link?.asset ?? null, place: t.link?.file ? { file: t.link.file, line: t.link.line ?? null } : null, test: latest ? { kit: latest.kit, at: latest.at, grant: latest.grant } : null });
+      counts[state] += 1;
+      if (bySeverity[severity] !== undefined) bySeverity[severity] += 1;
+      continue;
+    }
+    byId.set(id, { state, detail, claim, severity, threat: t.link?.threat ?? null, asset: t.link?.asset ?? null, test: null });
+    counts[state] += 1;
+  }
+  return { run: run.name, total, reached, counts, bySeverity, byId };
+}
+
+/** The states line bravos sast status and the briefing give: the headline, then each state's count that is not zero, in the dashboard's order, then the effective severity of every finding not ruled out as not reached. */
+export const stateLine = (s) => (s ? `SAST states: ${headline(s)} ${STATES.filter(([k]) => s.counts[k]).map(([k, label]) => `${label} ${s.counts[k]}`).join(' · ')}${severityText(s)}` : null);
+
+// @comment -- "The severity part of the states line: the effective severity (hooks/lib/severity.mjs) of each finding that is not ruled out as not reached, at most five words; nothing when there are none, or for a states object from before the tally."
+const severityText = (s) => {
+  const parts = SCALES.filter((k) => s.bySeverity?.[k]).map((k) => `${k} ${s.bySeverity[k]}`);
+  return parts.length ? `. By severity, not counting the not reached: ${parts.join(' · ')}` : '';
+};
+
+/** The one-line headline the dashboard, bravos sast status and the briefing all give. */
+export const headline = (s) => (s ? `Of ${s.total} finding${s.total === 1 ? '' : 's'}, ${s.reached} can be reached. ${s.counts.confirmed} ${s.counts.confirmed === 1 ? 'is' : 'are'} confirmed.` : null);

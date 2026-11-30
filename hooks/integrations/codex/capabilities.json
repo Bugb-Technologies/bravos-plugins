@@ -1,0 +1,77 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "codex",
+  "name": "Codex CLI",
+  "supported": true,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "SessionStart hook: additionalContext",
+    "resume": true,
+    "compact": true,
+    "requires": "the person trusts the project and approves each Bravos hook in Codex once; a changed hook command is a new approval"
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": ".codex/agents/*.toml subagents"
+  },
+  "background": {
+    "value": "after-request",
+    "mechanism": "subagents run in parallel, but the main thread waits for them"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "Stop: decision block with a reason"
+  },
+  "personMessage": {
+    "value": true,
+    "mechanism": "systemMessage, shown as a warning in the UI"
+  },
+  "notifications": {
+    "hook": false,
+    "mechanism": "notify / tui.notifications config keys, no hook event"
+  },
+  "wired": {
+    "file": ".codex/hooks.json",
+    "format": "claude-settings",
+    "events": [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PreToolUse",
+      "PostToolUse",
+      "Stop"
+    ]
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://learn.chatgpt.com/docs/hooks",
+      "https://learn.chatgpt.com/docs/agent-configuration/subagents",
+      "https://learn.chatgpt.com/docs/config-file/config-reference.md"
+    ],
+    "live": {
+      "date": "2026-11-29",
+      "version": "codex-cli 0.169.0",
+      "seen": {
+        "sessionStart": "blocked: the project hooks did not run",
+        "subagents": "live: collaboration.spawn_agent is listed"
+      },
+      "notes": [
+        "project-local hooks run only in a trusted project, and each hook only after the person approves it in Codex, which stores a trusted hash per hook command (hooks.state in ~/.codex/config.toml); in an untrusted scratch repo the SessionStart hook never ran, so Codex was not verified live and is waiting on the person's approval",
+        "the one-run bypass is --dangerously-bypass-hook-trust, which Bravos never uses"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "whether the person can keep chatting while subagents run"
+    ]
+  }
+}

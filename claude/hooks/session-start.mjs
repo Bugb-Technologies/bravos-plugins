@@ -6,12 +6,17 @@ import { fileURLToPath } from 'node:url';
 import { autopilotRegistered, buildBanner, buildBriefing, collect, firstReplyStatus, inviteBriefing, inviteCard, readVersion, sessionHookRegistered, statusCard } from './lib/briefing.mjs';
 import { audience, inviteAllowed } from './lib/audience.mjs';
 import { displayMode } from './lib/display.mjs';
+import { sessionAnswer } from './lib/agent-io.mjs';
 import { resolveTheme } from './lib/palette.mjs';
 import { startGraphBuild } from './lib/graph-autobuild.mjs';
 import { takeSnapshot } from './lib/snapshot.mjs';
 import { startCoach } from './lib/coach.mjs';
 import { checkUpdates } from './lib/update-check.mjs';
 import { gitCommonDir } from './lib/prefs.mjs';
+import { useBravosTools } from './lib/bravos-tools.mjs';
+
+// Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
+useBravosTools();
 
 const STDIN_WAIT_MS = 1000;
 
@@ -82,7 +87,7 @@ async function main() {
       if (audience(env).kind === 'none') {
         t = inviteAllowed(root, gitCommonDir(root, env), env) ? inviteBriefing(inviteCard(root)) : 'Bravos: this repository uses Bravos, but this machine does not have it installed; no security briefing runs here.';
       } else {
-        const inputs = await collect(root, env);
+        const inputs = await collect(root, env, { harness });
         const card = firstReplyStatus(inputs, { harness, env, version: readVersion(dirname(fileURLToPath(import.meta.url))) });
         t = buildBriefing(inputs) + (card ? '\n' + card : '');
       }
@@ -120,7 +125,7 @@ async function main() {
     // Where autopilot is on, record what the working tree held at the start, beside the briefing, so its
     // end-of-turn check judges only this session's changes (no autopilot, nothing written).
     const snap = autopilotRegistered(root) ? takeSnapshot(root, payload.session_id, { env }) : null;
-    const [inputs] = await Promise.all([collect(root, env), snap]);
+    const [inputs] = await Promise.all([collect(root, env, { harness }), snap]);
     // @comment -- "No code graph for this commit: start one quiet background build (hooks/lib/graph-autobuild.mjs) and let the briefing say it is under way. Only this repository's own copy of the hook does it, so a user-level or plugin hook never indexes a repository that did not install Bravos."
     if (!process.argv.includes('--global') && ownCopy(root)) {
       inputs.graphBuild = startGraphBuild({ root, env, codegraph: inputs.codegraph, licensed: inputs.licence?.licensed === true, sha: inputs.sha, installed: true });
@@ -153,24 +158,14 @@ async function main() {
   emit(harness, out, text);
 }
 
-// @comment -- "Prints the session-start answer in the shape each agent reads and exits 0: Cursor's { additional_context }, Antigravity's injectSteps, otherwise { systemMessage?, hookSpecificOutput.additionalContext }. An empty text with nothing to show prints an empty object, so the agent gets nothing."
+// @comment -- "Prints the session-start answer in the shape each agent reads (its adapter's sessionAnswer: Cursor's { additional_context }, Antigravity's injectSteps, otherwise { systemMessage?, hookSpecificOutput.additionalContext }) and exits 0. An empty text with nothing to show prints an empty object, so the agent gets nothing."
 function emit(harness, out, text) {
   if (!text && !out.systemMessage) {
     process.stdout.write('{}\n');
     process.exit(0);
   }
-  if (harness === 'cursor') {
-    // Cursor's sessionStart output: additional_context reaches the model; nothing is shown to the person.
-    process.stdout.write(JSON.stringify({ additional_context: text }) + '\n');
-    process.exit(0);
-  }
-  if (harness === 'agy') {
-    // Antigravity's SessionStart output: steps injected before the first model call. Its hooks contract (and the HookSystemMessage proto) wants systemMessage as a nested object; a plain string does not parse and the step is dropped.
-    process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text, metadata: { source: 'bravos' } } }] }) + '\n');
-    process.exit(0);
-  }
-  out.hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: text };
-  process.stdout.write(JSON.stringify(out) + '\n');
+  // The shape is the agent's adapter's (hooks/integrations/<agent>/adapter.mjs sessionAnswer); an agent with none gets Claude Code's.
+  process.stdout.write(JSON.stringify(sessionAnswer(harness, out, text)) + '\n');
   process.exit(0);
 }
 

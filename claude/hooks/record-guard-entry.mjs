@@ -3,6 +3,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { useBravosTools } from './lib/bravos-tools.mjs';
+
+// Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
+useBravosTools();
 
 try {
   const start = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());

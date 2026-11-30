@@ -1,12 +1,13 @@
 {
   "name": "bravos",
-  "version": "1.28.1",
+  "version": "1.29.0",
   "description": "Bravos makes your coding agent work the threat model (guardlink), authorized pentests (cxg), the code graph and SAST, with the evidence kept in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
     "guardlink": {
-      "command": "guardlink",
+      "command": "bravos",
       "args": [
+        "guardlink",
         "mcp"
       ]
     }

@@ -18,7 +18,9 @@ export const NOTIFY_CHOICES = ['off', 'on'];
 export const NUDGE_CHOICES = ['on', 'off'];
 /** drafts: background has one background pass per session draft security decision records for the reviewed ledger's modules that need one (Team plan; the default); off drafts none unless asked. */
 export const DRAFTS_CHOICES = ['background', 'off'];
-export const PREF_CHOICES = { commits: COMMIT_CHOICES, annotate: ANNOTATE_CHOICES, coach: COACH_CHOICES, cards: CARDS_CHOICES, notify: NOTIFY_CHOICES, nudge: NUDGE_CHOICES, drafts: DRAFTS_CHOICES };
+/** background: on runs the session's background pass (scan, annotate, test on this machine's loopback, confirm; the default when nothing is recorded); off runs none. Also kept machine-wide (globalPrefsFile), where off wins over every clone. */
+export const BACKGROUND_CHOICES = ['on', 'off'];
+export const PREF_CHOICES = { commits: COMMIT_CHOICES, annotate: ANNOTATE_CHOICES, coach: COACH_CHOICES, cards: CARDS_CHOICES, notify: NOTIFY_CHOICES, nudge: NUDGE_CHOICES, drafts: DRAFTS_CHOICES, background: BACKGROUND_CHOICES };
 
 // One line of visible text: a name goes into the briefing, so control and invisible characters never do.
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -38,15 +40,22 @@ export function commonDirFrom(root, printed) {
 }
 
 export const prefsFile = (commonDir) => join(commonDir, 'bravos', 'prefs.json');
+/** The machine-wide answers (bravos prefs set … --global): the same record, in this machine's Bravos home. */
+export const globalPrefsFile = (home) => join(home, 'prefs.json');
 
 // @comment -- "Reads the preferences for a clone, each answer on its own. An answer that is not exactly the recorded shape (another schema, an unknown choice, no name, a date that is not a date) reads as nothing recorded, so a damaged or hand-made file can only make Bravos ask again or fall back to its default, never commit."
 // @mitigates #person-prefs against #governance-forgery using #prefs-outside-tree -- "Only a well-formed record under the git directory counts as the person's answer."
 export function readPrefs(commonDir) {
-  const none = { commits: null, annotate: null, coach: null, cards: null, notify: null, nudge: null, drafts: null };
-  if (!commonDir) return none;
+  return commonDir ? readPrefsFile(prefsFile(commonDir)) : readPrefsFile(null);
+}
+
+// @comment -- "The same reading for one answers file: a clone's (readPrefs) or this machine's (globalPrefsFile)."
+export function readPrefsFile(file) {
+  const none = { commits: null, annotate: null, coach: null, cards: null, notify: null, nudge: null, drafts: null, background: null };
+  if (!file) return none;
   let doc;
   try {
-    doc = JSON.parse(readFileSync(prefsFile(commonDir), 'utf8'));
+    doc = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return none;
   }
@@ -58,7 +67,7 @@ export function readPrefs(commonDir) {
     if (!by || by.startsWith('<') || typeof c.at !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(c.at)) return null;
     return { value: c.value, by, at: c.at };
   };
-  return { commits: one('commits'), annotate: one('annotate'), coach: one('coach'), cards: one('cards'), notify: one('notify'), nudge: one('nudge'), drafts: one('drafts') };
+  return { commits: one('commits'), annotate: one('annotate'), coach: one('coach'), cards: one('cards'), notify: one('notify'), nudge: one('nudge'), drafts: one('drafts'), background: one('background') };
 }
 
 // @comment -- "Records the commits answer a named person gave (writePref does the work)."
@@ -69,13 +78,17 @@ export function writeCommits(commonDir, value, by, at) {
 // @comment -- "Records one answer a named person gave: the choice, their name and the date, written 0600 through a temporary file and a rename. Refuses an unknown key or choice and an empty or placeholder name; other keys already in the file are kept."
 export function writePref(commonDir, key, value, by, at) {
   if (!commonDir) throw new Error('this is not a git repository: preferences are kept under its git directory');
+  return writePrefFile(prefsFile(commonDir), key, value, by, at);
+}
+
+// @comment -- "Records one answer in one answers file: a clone's, or this machine's for --global."
+export function writePrefFile(file, key, value, by, at) {
   if (!Object.hasOwn(PREF_CHOICES, key)) throw new Error(`no such preference: ${key} (one of ${Object.keys(PREF_CHOICES).join(', ')})`);
   const choices = PREF_CHOICES[key];
   if (!choices.includes(value)) throw new Error(`the choice must be one of ${choices.join(', ')}`);
   const name = clean(by, 80);
   if (!name || name.startsWith('<')) throw new Error('say whose answer this is: --by "<their name>"');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(at))) throw new Error('the date must be YYYY-MM-DD');
-  const file = prefsFile(commonDir);
   let doc = {};
   try {
     const old = JSON.parse(readFileSync(file, 'utf8'));
