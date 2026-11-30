@@ -59,6 +59,17 @@ export function readClaims(root, env = process.env) {
   }
 }
 
+// @comment -- "The source @confirmed annotations GuardLink parses (guardlink parse, to stdout; nothing is written), each with its threat, asset, place and description: the Pentests tab joins a test to the claim whose @confirmed names its @id. Null when GuardLink cannot answer."
+export function readConfirmed(root, env = process.env) {
+  const r = spawnSync('guardlink', ['parse', '.', '--no-pretty'], { cwd: root, env, encoding: 'utf8', timeout: 120000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    const doc = JSON.parse(r.stdout);
+    return Array.isArray(doc?.confirmed) ? doc.confirmed.map((c) => ({ threat: c?.threat ?? null, asset: c?.asset ?? null, description: typeof c?.description === 'string' ? c.description.slice(0, 4000) : '', location: { file: c?.location?.file ?? null, line: c?.location?.line ?? null } })) : null;
+  } catch {
+    return null;
+  }
+}
+
 // The controls the threat model names against each asset and threat (its @mitigates), for the Not exploitable line.
 function controls(root) {
   const out = new Map();
