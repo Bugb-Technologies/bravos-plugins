@@ -1,0 +1,74 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "opencode",
+  "name": "opencode",
+  "supported": true,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "plugin api.session.hook: system prompt of each model request and of compaction",
+    "resume": true,
+    "compact": true,
+    "stale": "the background service keeps the code it first imported until it restarts"
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": "agents with mode: subagent"
+  },
+  "background": {
+    "value": "beside",
+    "mechanism": "subagents always run in the background"
+  },
+  "turnEnd": {
+    "hook": false,
+    "canContinue": false,
+    "mechanism": "no turn-end hook documented"
+  },
+  "personMessage": {
+    "value": false,
+    "mechanism": "the plugin can toast in the TUI only; Bravos asks the model to open its reply with the card"
+  },
+  "notifications": {
+    "hook": true,
+    "mechanism": "attention.notify (TUI plugin)"
+  },
+  "wired": {
+    "file": ".opencode/plugins/bravos.js",
+    "format": "plugin",
+    "events": [
+      "session system prompt",
+      "tool execute.before",
+      "tool execute.after"
+    ]
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://opencode.ai/docs/build/plugins/server/",
+      "https://opencode.ai/docs/agents/"
+    ],
+    "live": {
+      "date": "2026-11-29",
+      "version": "opencode 2.2.5",
+      "seen": {
+        "sessionStart": "live",
+        "subagents": "live: the subagent tool is listed"
+      },
+      "notes": [
+        "opencode run attaches to a background service (opencode serve --service) that keeps the plugin and .bravos/hooks modules it first imported: after a Bravos upgrade the briefing code stays old until the service restarts (seen: an old commit and old wording); --standalone runs a fresh one"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "when session hooks render relative to the first reply",
+      "the full event list"
+    ]
+  }
+}

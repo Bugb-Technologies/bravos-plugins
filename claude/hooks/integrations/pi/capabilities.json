@@ -1,0 +1,52 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "pi",
+  "name": "Pi (pi-mono)",
+  "supported": false,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "extension: session_start and before_agent_start returning a message",
+    "resume": true,
+    "compact": false
+  },
+  "subagents": {
+    "value": false,
+    "mechanism": "no built-in subagents"
+  },
+  "background": {
+    "value": "after-request",
+    "mechanism": "no built-in background work"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "turn_end returns { continue: true }"
+  },
+  "personMessage": {
+    "value": true,
+    "mechanism": "ctx.ui.notify, setStatus, setWidget"
+  },
+  "notifications": {
+    "hook": false,
+    "mechanism": "ctx.ui.notify inside the TUI only"
+  },
+  "wired": {
+    "file": null,
+    "format": null,
+    "events": []
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://raw.githubusercontent.com/badlogic/pi-mono/main/packages/coding-agent/docs/extensions.md"
+    ],
+    "live": null,
+    "unconfirmed": [
+      "background bash"
+    ]
+  },
+  "toSupport": "A .pi/extensions/bravos.ts close to the omp extension (omp is a fork of Pi); it loads only in a trusted project, and with no subagents the background pass runs after the person's request."
+}

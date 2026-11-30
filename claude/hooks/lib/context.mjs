@@ -84,6 +84,40 @@ export function scanSecrets(text) {
   return scanLines(text, SECRET_RULES);
 }
 
+/** A credential with its middle masked: enough to find it at the provider, not enough to use it (sk_live_4f…c21). A value under 20 characters (a password, a short token) is masked whole, since its ends would be too much of it. */
+export const maskValue = (v) => { const s = String(v ?? ''); return s.length >= 20 ? `${s.slice(0, 6)}…${s.slice(-3)}` : '…'; };
+
+// What the masking net catches beyond SECRET_RULES (which decide what counts as a credential elsewhere and stay as they are): provider shapes the scanner knows and Bravos's rules do not, long base64 runs (a key's body), and a literal assigned to a name that says it is a secret. Only literal-looking values (no dots, no calls), so code like req.params.key is left as it is.
+const MASK_RULES = [
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+  /\bSK[0-9a-fA-F]{32}\b/g,
+  /\bAC[0-9a-fA-F]{32}\b/g,
+  /\bnpm_[A-Za-z0-9]{36}\b/g,
+  /\b(?:glpat|gldt)-[A-Za-z0-9_-]{20,}/g,
+  /\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
+];
+const NAMED_SECRET = /(\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|apikey|api_key|accountkey|access_key|private_key|credential|auth)[A-Za-z0-9_.-]*\s*[=:]\s*["'`]?)([A-Za-z0-9+/=_\-]{8,})/gi;
+
+// @comment -- "A line of code with every credential in it masked in the middle (maskValue), for the local dashboard, which shows the code around a secret; the shared copy (--out) withholds such lines instead. This is the second net: the dashboard first masks or withholds the lines the scanner itself flagged (dashboard-sast.ts). A one-line PEM is masked between its markers, and anything after a lone BEGIN marker is dropped."
+export function maskSecrets(text) {
+  let out = String(text ?? '');
+  out = out.replace(/(-----BEGIN [A-Z0-9 ]*-----)[\s\S]*?(-----END [A-Z0-9 ]*-----)/g, '$1…$2');
+  out = out.replace(/(-----BEGIN [A-Z0-9 ]*-----)(?![\s\S]*-----END)[\s\S]+$/, '$1 …');
+  for (const { re } of SECRET_RULES) out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`), (m) => (/^-----BEGIN/.test(m) ? m : maskValue(m)));
+  for (const re of MASK_RULES) out = out.replace(re, (m) => (m.includes('…') ? m : maskValue(m)));
+  // A long base64 run (a key's body) with upper case, lower case and digits, and few slashes, so a file path is left as it is.
+  out = out.replace(/[A-Za-z0-9+/]{40,}={0,2}/g, (m) => ((m.match(/\//g) ?? []).length <= 3 && /[A-Z]/.test(m) && /[a-z]/.test(m) && /\d/.test(m) && !m.includes('…') ? maskValue(m) : m));
+  out = out.replace(NAMED_SECRET, (_m, name, value) => name + (value.includes('…') ? value : maskValue(value)));
+  return out;
+}
+
+/** The credentials a line holds, each by its rule and its masked value. */
+export function secretsOn(text) {
+  const out = [];
+  for (const { rule, re } of SECRET_RULES) for (const m of String(text ?? '').matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))) out.push({ rule, masked: /^-----BEGIN/.test(m[0]) ? m[0] : maskValue(m[0]) });
+  return out;
+}
+
 /** 'an aws access key', 'a github token': the finding as it reads in a sentence. */
 export const an = (rule) => `${/^[aeiou]/i.test(rule) ? 'an' : 'a'} ${rule}`;
 

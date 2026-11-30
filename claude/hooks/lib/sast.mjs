@@ -1,4 +1,5 @@
 // @comment -- "Reads bravos-sast's runs under .bravos/sast/<run>/ (bravos-cli analyze's bravos.analyze-report/v1 JSON plus bravos's meta.json): the newest run's counts, reach and staleness for the briefing, and its reachable findings grouped as candidates (joined to a GuardLink claim, not yet in the threat model, dependencies, secrets) for annotate, templatize, prove and recheck. Read-only; a missing or malformed report reads as null, never as zero findings. Dependency-free so it can be copied into target repos."
+import { findingRef, readModel, sarifCwes, triageFinding } from './sast-link.mjs';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -59,6 +60,37 @@ const isSecret = (f) => f?.finding_class === 'secret';
 const isDep = (f) => f?.finding_class === 'dependency';
 const joined = (f) => f?.guardlink_join && f.guardlink_join !== 'unjoined' && f.guardlink_join !== 'none';
 
+// @comment -- "The one definition of a run's counts, shared by the briefing, bravos sast status, the dashboard's note and the end of bravos sast run, so all of them say what the SAST view's toolbar says: findings are the analyzer's code, infrastructure and dependency findings it did not set aside; reached and joined are counted over those; secrets and agent-configuration findings are named beside them, never inside; what the analyzer set aside (suppressed: out of ship scope, duplicates) is counted apart, by its reason."
+export function sastCounts(all) {
+  const list = arr(all).filter((f) => f && typeof f === 'object');
+  const live = list.filter((f) => !f.suppressed);
+  const findings = live.filter((f) => !isSecret(f) && f.finding_class !== 'agent_config');
+  const setAsideBy = {};
+  for (const f of list) if (f.suppressed) {
+    // Only a reason the analyzer gave, in its own short token, is named; one with none is counted, not named.
+    const why = typeof f.suppression_justification === 'string' && /^[a-z0-9_ -]{1,60}$/i.test(f.suppression_justification) ? f.suppression_justification : null;
+    if (why) setAsideBy[why] = (setAsideBy[why] ?? 0) + 1;
+  }
+  return {
+    findings: findings.length,
+    reached: findings.filter((f) => f.reachable === true).length,
+    joined: findings.filter(joined).length,
+    secrets: live.filter(isSecret).length,
+    agentConfig: live.filter((f) => f.finding_class === 'agent_config').length,
+    setAside: list.length - live.length,
+    setAsideBy,
+  };
+}
+
+const SET_ASIDE_WORDS = { out_of_ship_scope: ['out of ship scope', 'out of ship scope'], duplicate_finding_in_function: ['duplicate', 'duplicates'] };
+const plural = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+// @comment -- "The counts in words, e.g. '220 findings (20 reached, 0 joined to the threat model), 19 secrets, 12 agent-configuration findings; 30 set aside by the analyzer (21 out of ship scope, 9 duplicates)'. Secrets, agent configuration and set aside are left out at zero."
+export function sastCountsText(c) {
+  const extra = [c.secrets ? plural(c.secrets, 'secret') : '', c.agentConfig ? plural(c.agentConfig, 'agent-configuration finding') : ''].filter(Boolean);
+  const reasons = Object.entries(c.setAsideBy ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${v} ${SET_ASIDE_WORDS[k]?.[v === 1 ? 0 : 1] ?? k.replace(/_/g, ' ')}`);
+  return `${plural(c.findings, 'finding')} (${c.reached} reached, ${c.joined} joined to the threat model)${extra.length ? `, ${extra.join(', ')}` : ''}${c.setAside ? `; ${c.setAside} set aside by the analyzer${reasons.length ? ` (${reasons.join(', ')})` : ''}` : ''}`;
+}
+
 // @comment -- "Summarizes the newest run for the briefing: findings by class and severity, reachable, reachable but not in the threat model, suppressed, and how many commits the report is behind HEAD (from meta.json's sha). Null when there is no usable report."
 export function readSast(root, env = process.env) {
   const run = latestRun(root);
@@ -82,6 +114,7 @@ export function readSast(root, env = process.env) {
     unjoinedReachable: reachable.filter((f) => !joined(f) && !isSecret(f)).length,
     suppressed: findings.length - live.length,
     byClass,
+    counts: sastCounts(findings),
     staleCommits,
   };
 }
@@ -105,6 +138,35 @@ const where = (f) => ({
   pathLength: f?.path_length ?? null,
   function: f?.enclosing_function ?? null,
 });
+
+// @comment -- "The background pass's SAST queue (bravos sast candidates --new): the newest run's leads with no threat yet, most reachable first, each with the reference its threat will carry (sast:<finding_id>, written only when the @exposes is first written); and, never queued, how many are linked already (by reference, the analyzer's join, or place and weakness: hooks/lib/sast-link.mjs), how many are not reached (listed with the scanner's reason), test fixtures and set aside."
+export function sastQueue(root) {
+  const run = latestRun(root);
+  if (!run) return null;
+  const model = readModel(root);
+  const cwes = sarifCwes(join(root, '.bravos', 'sast', run.name));
+  let records = [];
+  try {
+    records = allRecords(root);
+  } catch {
+    records = [];
+  }
+  const out = { schema: 'bravos.sast-queue/v1', run: run.name, sha: run.meta?.sha ?? null, new: [], linked: [], notReached: [], fixtures: 0, setAside: 0 };
+  for (const f of arr(run.report.findings)) {
+    const t = triageFinding(f, model, cwes);
+    if (t.kind === 'set-aside') { out.setAside += 1; continue; }
+    if (t.kind === 'fixture') { out.fixtures += 1; continue; }
+    const item = { ...where(f), id: f?.finding_id ?? null, ref: findingRef(f), kind: isSecret(f) ? 'secret' : isDep(f) ? 'dependency' : /^bravos-iac-/.test(String(f?.rule_id ?? '')) ? 'iac' : 'code' };
+    if (t.kind === 'linked') out.linked.push({ ...item, via: t.link.via, threat: t.link.threat, asset: t.link.asset });
+    else if (t.kind === 'not-reached') out.notReached.push({ ...item, reason: String(t.reason ?? '').slice(0, 300) });
+    else out.new.push({ ...item, reach: t.reach ?? (isSecret(f) ? null : 'reached'), reachReason: t.reach === 'unknown' ? String(t.reason ?? '').slice(0, 200) : null, byDesign: findingByDesign(records, f) });
+  }
+  // Most reachable and most severe first: a secret, then a reached finding by path length, then a called dependency.
+  const order = (x) => (x.kind === 'secret' ? 0 : x.kind === 'dependency' ? 2 : x.reach === 'unknown' ? 3 : 1);
+  const sev = (x) => ({ ERROR: 0, WARNING: 1, INFO: 2 })[String(x.severity ?? '').toUpperCase()] ?? 3;
+  out.new.sort((a, b) => order(a) - order(b) || sev(a) - sev(b) || (a.pathLength ?? 99) - (b.pathLength ?? 99) || String(a.file).localeCompare(String(b.file)) || (a.line ?? 0) - (b.line ?? 0));
+  return out;
+}
 
 // @comment -- "Groups the newest run's non-suppressed findings for the other skills: joined to a claim (taint evidence for that threat), reachable but unjoined (leads for bravos-annotate), dependencies (with vulnerable-function reach) and secrets (never pentest candidates; the value is never included). Only reachable findings unless all is set."
 export function sastCandidates(root, { all = false } = {}) {
@@ -235,7 +297,8 @@ export function sastLine(summary, available, licence = null) {
   if (licence && !licence.licensed && !summary) return 'SAST: on the Team plan (see Plan above); skills carry on without it';
   if (summary) {
     const age = summary.staleCommits === null ? '' : summary.staleCommits === 0 ? ', current' : `, ${summary.staleCommits} commit${summary.staleCommits === 1 ? '' : 's'} old`;
-    return `SAST: ${summary.total} findings (${summary.reachable} reachable, ${summary.unjoinedReachable} not in the threat model) at ${summary.sha ? summary.sha.slice(0, 9) : summary.run}${age} — bravos sast candidates`;
+    const counts = summary.counts ? sastCountsText(summary.counts) : `${summary.total} findings (${summary.reachable} reachable, ${summary.unjoinedReachable} not in the threat model)`;
+    return `SAST: ${counts} at ${summary.sha ? summary.sha.slice(0, 9) : summary.run}${age} — bravos sast candidates`;
   }
   if (available?.ok) return `SAST: not run here — bravos-sast runs it (bravos-cli${available.analyzer && !available.analyzer.endsWith('/bin/bravos-cli') ? ` at ${available.analyzer}` : ''} and a licence are present)`;
   return `SAST: unavailable here — ${available?.missing === 'licence' ? 'the person activates their Bravos licence (bravos account activate)' : 'bravos-sast installs bravos-cli with the person\'s go-ahead (bravos setup)'}; skills carry on without it`;

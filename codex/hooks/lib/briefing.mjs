@@ -12,14 +12,17 @@ import { byDesignItems, byDesignLine, sameClaim as sameDesignClaim } from './by-
 import { legacySkills, legacySkillsLine } from './legacy-skills.mjs';
 import { deadHooksLine, deadUserHooks } from './dead-hooks.mjs';
 import { THEMES } from './palette.mjs';
+import { can, integration, skillRef } from './integrations.mjs';
 import { commitsLine, commonDirFrom, readHandoff, readPrefs } from './prefs.mjs';
 import { cliVersion, newer, readUpdate, updateLine } from './update-check.mjs';
 import { cxgPathLine, findTool } from './tool-path.mjs';
 import { readProving } from './proving.mjs';
+import { backgroundState, NOTICE, noticeGiven } from './background.mjs';
 import { planLabel, planLine, status as licenceStatus } from './licence.mjs';
 import { readLicenceNote, refreshIfDue } from './refresh.mjs';
 import { gitStaleness, staleLine, staleness, strandedBranches, strandedLine } from './resync.mjs';
-import { readSast, sastAvailable, sastLine } from './sast.mjs';
+import { readSast, sastAvailable, sastLine, sastQueue } from './sast.mjs';
+import { findingStates, readLedger, stateLine } from './finding-state.mjs';
 import { hooksLocked, readSetup, setupLine, TRIAL } from './setup.mjs';
 import { memberCounts, readWorkspace, workspaceLines } from './workspace.mjs';
 
@@ -133,7 +136,7 @@ export function readIntent(root) {
 // @comment -- "The briefing's line about the team's design documents, when there are any: how many, by id, that the rules cite them and that only the context skill opens them; and when the intent has fallen behind a document (edited, or added since), which ones and how to refresh. Ids only, never a title or any text from a document."
 export function contextLine(context, harness) {
   if (!context || typeof context !== 'object') return null;
-  const run = harness === 'claude' ? '/bravos-context' : 'the bravos-context skill';
+  const run = skillRef(harness, 'bravos-context');
   // Added on the intake page and not text the CLI could store: the agent converts each one (bravos-context step 2).
   const inbox = context.inbox > 0 ? `${context.inbox} design document${context.inbox === 1 ? '' : 's'} added on the intake page wait${context.inbox === 1 ? 's' : ''} in .bravos/context/inbox/ for you to convert and store with bravos context add (${run} step 2)` : '';
   if (!context.count) return inbox ? `Design documents: ${inbox}` : null;
@@ -237,7 +240,7 @@ export function recordsLine(r) {
 
 // @comment -- "The briefing's Intent line. Until a named person confirms what the product is for, it tells the agent to keep annotating against its own draft (drafting one first when there is none, without waiting for answers) and to ask the person once each session to confirm it on the intake page. Right after setup (a fresh hand-off marker) it says to begin in the first reply. A recorded decline is shown with its name and date, and ends the asking."
 function intentLine(intent, harness, gate, handoff = false) {
-  const run = harness === 'claude' ? '/bravos-context' : 'the bravos-context skill';
+  const run = skillRef(harness, 'bravos-context');
   const open = !gate || gate.open !== false;
   const ask = ' Ask the person once this session to confirm it on the intake page (bravos review intent, a few minutes); keep working meanwhile, and never confirm anything for them.';
   const begin = handoff && !open ? ` Setup just finished here and the person expects Bravos to begin: in your first reply, draft the context (${run}, without waiting for answers), start annotating, and show them the intake page. If their first message asks for something else, do that and start this alongside.` : '';
@@ -273,23 +276,74 @@ export function draftsLine(i) {
   if (i.source === 'resume' || i.source === 'compact') return null;
   const all = [...d.queue, ...(d.waiting ? [`${d.waiting} more`] : [])].join(', ');
   if (i.licence?.licensed === false) return `Background drafting: ${all} in the reviewed module ledger need a security decision record. Drafting them is on the Team plan: tell the person once, in plain words, that ${TRIAL}; they can still ask you to help write one from what they say.`;
-  const skill = i.harness === 'claude' ? '/bravos-records' : 'the bravos-records skill';
-  const where = i.harness === 'claude' ? '' : '; where this harness has no subagents, offer it once instead';
+  const skill = skillRef(i.harness, 'bravos-records');
+  // Asked of the agent's capabilities (hooks/integrations): beside the request where subagents run in the background, after it where the agent waits for them, else offered once.
+  const where = can(i.harness, 'background') ? '' : can(i.harness, 'subagents') ? "; this agent waits for its subagents, so start it after answering the person's request" : '; where this harness has no subagents, offer it once instead';
   return `Background drafting: ${all} in the reviewed module ledger need a security decision record and have none. In your first reply, start one background subagent alongside the person's request${where}: it runs bravos records drafts and drafts the modules it lists (${d.queue.length} now; one per module, each on its own branch and worktree through bravos records draft "<module>"), following ${skill}: only what documents, confirmed intent rules and people stated, cited; code as observed, never a decision; Not a bug left for the person. It pushes nothing: when it ends, tell the person in one line which drafts are ready and ask whether to open their pull requests, which a code owner then reviews.${d.open?.length ? ` Already waiting for review: ${d.open.join(', ')}.` : ''} The person switches this off with bravos prefs set drafts off --by "<their name>".`;
 }
 
+// @comment -- "The session's background pass, in one line for the agent: on by default (hooks/lib/background.mjs). Where there are threats to test or retest it is the whole loop, at most 5 items in order (untested threats by guardlink's own queue, then claims to retest, then one annotation slice), tested only against this machine's loopback app through the default grant (replay run-local), destructive tests only on a throwaway copy Bravos starts and removes (replay run-copy), started the way the agent can (its capabilities); the agent starts the app in its own shell, never Bravos's hooks. With nothing to test it is the annotation pass, as before. Off for the run, the machine or the clone: no line. A narrower proving policy keeps annotation and drops the testing. Never on resume or compact."
 export function backgroundLine(i) {
+  if (i.source === 'resume' || i.source === 'compact') return null;
+  const bg = i.background;
+  if (bg && !bg.on && ['env', 'ci', 'machine', 'clone'].includes(bg.source)) return null;
+  // The scan and new scanner leads need no test, so they run whenever the pass is not switched off; testing only where it is allowed.
+  const pass = bg ? backgroundPassLine(i, bg.on === true) : null;
+  if (pass) return pass;
   const coverage = Number(i.guardlink?.ci?.summary?.coverage?.percent);
   if (!Number.isFinite(coverage) || coverage >= 100) return null;
   if (i.autoAnnotate === false || i.prefs?.annotate?.value === 'off') return null;
-  if (i.source === 'resume' || i.source === 'compact') return null;
-  const skill = i.harness === 'claude' ? '/bravos-annotate' : 'the bravos-annotate skill';
+  const skill = skillRef(i.harness, 'bravos-annotate');
   const when = i.intent?.status === 'none' ? 'once the draft intent is written' : 'in your first reply';
-  const how = i.harness === 'claude'
+  // @comment -- "How the pass is started is asked of the agent's capabilities (hooks/integrations/<agent>/capabilities.json): beside the person's request where subagents run in the background; after the answer where the agent waits for its subagents (Codex); offered once where subagents are absent or unconfirmed."
+  const how = can(i.harness, 'background')
     ? `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request, and say so in one line`
-    : `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request and say so in one line; where this harness has no subagents, offer it once instead`;
+    : can(i.harness, 'subagents')
+      ? `after answering the person's request, start one annotation pass in a subagent (${skill}, one slice at its default budget) and say so in one line; this agent waits for its subagents, so never before the answer`
+      : `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request and say so in one line; where this harness has no subagents, offer it once instead`;
   const commits = i.prefs?.commits?.value === 'commit' ? 'it commits only Bravos\'s own files, as the Commits line allows' : 'it commits nothing; it leaves its files for the person';
   return `Background annotation: coverage is ${coverage}% — ${when}, ${how}. It never edits the person's code; ${commits}; when it ends, report in one line what it covered. The person switches this off with bravos prefs set annotate off --by "<their name>".`;
+}
+
+// The budget of one background pass: at most this many items, and one pass a session.
+export const PASS_ITEMS = 5;
+
+function backgroundPassLine(i, testing = true) {
+  const g = i.guardlink;
+  const s = g?.states && typeof g.states === 'object' ? g.states : null;
+  const untested = testing ? (s ? num(s.untested) : typeof g?.next?.total === 'number' ? g.next.total : 0) : 0;
+  const retest = testing ? (s ? num(s.retest) : 0) : 0;
+  // @comment -- "The scanner's part of the pass (Team, where the analyzer and a licence are here): a scan of the files changed since the newest run when it is behind HEAD (or none exists), machine time and no tokens; then the new leads in bravos sast candidates --new's order: a decision record first (bravos records intended), else the threat written at the weak spot carrying the finding's sast:<id> reference, then tested like any threat where testing is allowed. A committed secret is reported, never tested."
+  const sastOn = i.sast?.available?.ok === true;
+  const summary = i.sast?.summary;
+  const behind = sastOn && (!summary || (typeof summary.staleCommits === 'number' && summary.staleCommits > 0));
+  const leads = sastOn ? num(i.sastQueue?.new) : 0;
+  if (!behind && !leads && untested + retest === 0) return null;
+  const coverage = Number(g?.ci?.summary?.coverage?.percent);
+  const annotate = Number.isFinite(coverage) && coverage < 100 && i.autoAnnotate !== false && i.prefs?.annotate?.value !== 'off';
+  const ref = (n) => skillRef(i.harness, n);
+  const start = can(i.harness, 'background')
+    ? "in your first reply, start one background helper in a subagent alongside the person's request, and say so in one line"
+    : can(i.harness, 'subagents')
+      ? "after answering the person's request, start one helper in a subagent for it (this agent waits for its subagents, so never before the answer), and say so in one line"
+      : "after answering the person's request, work through it yourself, and say so in one line first";
+  const scan = behind
+    ? (summary?.sha ? `a scan of the files changed since the newest SAST run (bravos sast run --scope <the files git diff --name-only ${String(summary.sha).slice(0, 12)}..HEAD lists>; machine time, no tokens)` : 'a first scan (bravos sast run; machine time, no tokens)')
+    : null;
+  const newLeads = leads
+    ? `the ${leads} new scanner lead${leads === 1 ? '' : 's'} in bravos sast candidates --new's order: bravos records intended <file:line> first (by design: label it and go on); else write its threat at the weak spot with ${ref('bravos-annotate')}, carrying the reference the queue prints (sast:<id>) on the @exposes you write, ${testing ? 'then test it like the threats below' : 'and leave it untested for now'}${num(i.sastQueue?.secrets) ? `; a committed secret is reported with its file and line, rotating it is the fix, and it is never tested` : ''}`
+    : null;
+  const order = [
+    scan,
+    newLeads,
+    untested ? `the untested threats in guardlink hypothesis next's order (${untested}): ${ref('bravos-templatize')} writes the test, ${ref('bravos-env')} starts the app in your own shell with its recorded or documented start command and captures its build witness, ${ref('bravos-prove')} runs it with bravos hook replay run-local <kit> (a destructive one with bravos hook replay run-copy <kit>, which starts its own throwaway copy)` : null,
+    retest ? `the claims to retest (${retest}), with ${ref('bravos-recheck')}` : null,
+    annotate ? `one annotation slice (${ref('bravos-annotate')}, coverage ${coverage}%)` : null,
+  ].filter(Boolean);
+  const commits = i.prefs?.commits?.value === 'commit' ? 'it commits only Bravos\'s own files, as the Commits line allows' : 'it commits nothing; it leaves its files for the person';
+  const notice = i.backgroundNotice ? '' : ` Before its first test, tell the person once, in these words: "${NOTICE}"`;
+  if (!testing) return `Background pass: ${start}. It works through at most ${PASS_ITEMS} items, in this order: ${order.join('; then ')}. It sends no test: ${i.background?.why ?? 'testing is off here'}. It never edits the person's code; ${commits}. When it ends, one line: "Background: scanned, N new threats written." The person switches this off with bravos prefs set background off --by "<their name>" (--global for every repository).`;
+  return `Background pass: ${start}. It works through at most ${PASS_ITEMS} items, in this order: ${order.join('; then ')}. Tests go only to this machine's own app on 127.0.0.1, localhost or [::1], without asking, through Bravos's default loopback grant; a destructive test, or one that writes where the app's configuration reaches off this machine, never goes to the running app but to a throwaway copy Bravos starts, checks and removes (bravos hook replay run-copy <kit>); nothing else without the person's recorded choice. If the app will not start, the item is "could not test" with the exact reason, and the pass moves on. It never edits the person's code; ${commits}. When it ends, one line: "Background: tested N. C confirmed, R not exploitable, X could not test." Each confirmed critical or high is said at once.${notice} The person switches this off with bravos prefs set background off --by "<their name>" (--global for every repository).`;
 }
 
 // @comment -- "The coaching block the briefing gives the agent in every harness: the Setup line (score and next unlock with its command) and, unless BRAVOS_COACH=off, a few rules for guiding a person who is not a power user — step up rather than stay silent: every security-relevant reply ends with one concrete next step, a question about issues builds and opens the dashboard, each reminder once per topic per session, plain words first, never lecture; shrinks to one rule once most of setup is on."
@@ -321,7 +375,7 @@ export function buildBriefing(inputs) {
   const lines = [`GuardLink security picture (bravos) — ${i.repo} @ ${i.sha}, base ${i.base}`];
   for (const e of arr(i.errors).slice(0, MAX_DEGRADED)) lines.push(`  (degraded: ${e})`);
   // The pre-PR ship check is on the Team plan, so an unlicensed person's last pointer is the recheck instead.
-  const nextBase = i.harness === 'claude' ? NEXT_CLAUDE : NEXT_OTHER;
+  const nextBase = can(i.harness, 'slashSkills') ? NEXT_CLAUDE : NEXT_OTHER;
   const nextLine = hooksLocked(i) ? nextBase.replace('bravos-ship before a PR', 'bravos-recheck after a fix') : nextBase;
 
   if (i.guardlink === 'missing') {
@@ -406,7 +460,9 @@ export function buildBriefing(inputs) {
     const p = i.proving;
     tail.push(p.status === 'set'
       ? `Proving: ${p.choice}${p.target ? ` on ${p.target}` : ''}${p.generation ? ', model-API probes allowed' : ''} (${p.by}, ${p.date}, .guardlink/proving.md)`
-      : 'Proving: not set — when proving comes up, ask the person once how they want it handled and record it (bravos-prove)');
+      : i.background?.on
+        ? "Proving: not set, so the default loopback grant applies: tests go only to this machine's own app, without asking (bravos hook replay run-local); a remote target or a scheduled run needs the person's recorded choice (bravos-prove)"
+        : 'Proving: not set — when proving comes up, ask the person once how they want it handled and record it (bravos-prove)');
     if (p.status === 'set' && p.choice === 'auto' && i.defaultBranch === null) tail.push('Proving blocked: origin/HEAD is missing or unresolved. Fetch the default branch and run git remote set-head origin --auto (or git remote set-head origin <branch>); on a local clone, use an ask policy with run-once.');
   }
   if (i.shadow) {
@@ -442,6 +498,7 @@ export function buildBriefing(inputs) {
   else if (i.codegraph === 'locked') tail.push('Code graph: on the Team plan (see Plan above) — skills trace routes by reading until then');
   else if (i.codegraph === 'unavailable') tail.push('Code graph: unavailable — skills trace routes by reading; when the person asks, set it up yourself (bravos-codegraph step 1: bravos setup with their go-ahead, then bravos graph build .)');
   if (i.sast && typeof i.sast === 'object') tail.push(sastLine(i.sast.summary, i.sast.available));
+  if (i.sast?.states) tail.push(i.sast.states);
   const dash = dashboardLine(i.dashboard, i.now);
   if (dash) tail.push(dash);
   if (i.workspace) tail.push(...workspaceLines(i.workspace, i.workspaceCounts));
@@ -590,7 +647,7 @@ export async function probeUpkeep(root, env, timeoutMs = 3000) {
 }
 
 const VERSION_RE = /^\d+(?:\.\d+){0,3}(?:-[A-Za-z0-9.]{1,20})?$/;
-// @comment -- "The briefing's Upkeep line: what the agent repairs by itself. A repository whose Bravos files are behind the installed bravos gets `bravos sync`; a staged bundle older than this bravos pins gets `bravos setup` (Bravos's own signed bundles, nothing third-party). When the repository is the newer side the agent is told not to sync, because an older bravos would roll it back, and to tell the person to update. Only version numbers, counts and the two known bundle names from the answer reach the text."
+// @comment -- "The briefing's Upkeep line: what the agent repairs by itself. A repository whose Bravos files are behind the installed bravos gets `bravos sync`; a staged bundle older than this bravos pins, or a required tool (Bravos's own GuardLink, cxg or cxg's browser parts) missing, behind its pin or broken, gets `bravos setup` (Bravos's own signed bundles and its own tools, checked against committed checksums). When the repository is the newer side the agent is told not to sync, because an older bravos would roll it back, and to tell the person to update. Only version numbers, counts, the two known bundle names and the three known tool names and states from the answer reach the text."
 export function upkeepLine(u) {
   if (!u || typeof u !== 'object') return null;
   const ver = (v) => (typeof v === 'string' && VERSION_RE.test(v) ? v : null);
@@ -604,6 +661,9 @@ export function upkeepLine(u) {
     else parts.push(`this repository's Bravos files are behind the installed bravos (${repo && repo !== cli ? `${repo} → ${cli}, ` : ''}${count}): run \`bravos sync\` now without asking and include what it changes in your next commit of Bravos's files`);
   }
   const bundles = (Array.isArray(u.bundles) ? u.bundles : []).filter((b) => ['analyzer', 'codegraph'].includes(b?.id) && ver(b.staged) && ver(b.pinned));
+  const TOOL_NAMES = { guardlink: 'GuardLink', cxg: 'cxg', 'cxg-browser': "cxg's browser parts" };
+  const TOOL_STATES = { missing: 'not installed', behind: 'behind its pin', broken: 'broken' };
+  const tools = (Array.isArray(u.tools) ? u.tools : []).filter((t) => Object.hasOwn(TOOL_NAMES, t?.id) && Object.hasOwn(TOOL_STATES, t?.state));
   // From 1.9 one command does all of this upkeep (the answer says so with `unified`); an older bravos on PATH keeps the two commands it understands, below.
   if (u.unified === true && cli) {
     const repo = ver(u.repo);
@@ -611,9 +671,10 @@ export function upkeepLine(u) {
     const behind = [
       ...(files && !newer ? [`this repository's Bravos files (${repo && repo !== cli ? `${repo} → ${cli}, ` : ''}${files} file${files === 1 ? '' : 's'})`] : []),
       ...bundles.map((b) => `the ${b.id} bundle on this machine (${b.staged} → ${b.pinned})`),
+      ...tools.map((t) => `Bravos's own ${TOOL_NAMES[t.id]} on this machine (${TOOL_STATES[t.state]})`),
     ];
     const out = [];
-    if (behind.length) out.push(`${behind.join(' and ')} ${behind.length === 1 && bundles.length === 1 ? 'is' : 'are'} behind the installed bravos: run \`bravos setup\` now without asking. With no terminal it only brings what is already installed up to date (Bravos's own files and signed bundles), asks nothing and installs nothing new; include what it changes in your next commit of Bravos's files`);
+    if (behind.length) out.push(`${behind.join(' and ')} ${behind.length === 1 && !files ? 'is' : 'are'} behind the installed bravos: run \`bravos setup\` now without asking. With no terminal it asks nothing: it brings Bravos's own files and signed bundles up to date, and installs or upgrades the tools Bravos needs (GuardLink, and cxg from its checksum-verified release, with its browser parts) under ~/.bravos/tools; include what it changes in your next commit of Bravos's files`);
     if (newer) out.push(`this repository's Bravos files${repo ? ` (${repo})` : ''} are newer than the installed bravos (${cli}): bravos setup will leave them alone; tell the person once to update with npm install -g @bugb-technologies/bravos@latest`);
     return out.length ? `Upkeep: ${out.join('; ')}.` : null;
   }
@@ -621,7 +682,7 @@ export function upkeepLine(u) {
   return parts.length ? `Upkeep: ${parts.join('; ')}.` : null;
 }
 
-export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } = {}) {
+export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, harness = null } = {}) {
   const deadline = Date.now() + deadlineMs;
   const budget = () => Math.min(10000, Math.max(0, deadline - Date.now()));
   // Everything started now shares one budget; only the git diff, which waits for the base ref, gets less.
@@ -747,15 +808,36 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3 } =
     annotationMode: readAnnotationMode(root),
     // bravos on PATH: what its probe says (a graph for this commit or not); else codegraph-mcp on PATH means the MCP route.
     codegraph: graphState ?? (whichOnPath('codegraph-mcp', env) ? 'unknown' : 'unavailable'),
-    sast: { summary: readSast(root, env), available: sastAvailable(env) },
+    sast: (() => {
+      const summary = readSast(root, env);
+      const available = sastAvailable(env);
+      // The same states line as bravos sast status and the dashboard's headline, only where a run is kept and SAST is on.
+      let states = null;
+      if (summary && available.ok) { try { states = stateLine(findingStates(root, { ledger: readLedger(root, env), env })); } catch { states = null; } }
+      return { summary, available, states };
+    })(),
+    // The background pass's scanner queue: how many leads have no threat yet (Team: only where the analyzer and a licence are here).
+    sastQueue: (() => {
+      try {
+        if (!sastAvailable(env).ok) return null;
+        const q = sastQueue(root);
+        return q ? { new: q.new.length, secrets: q.new.filter((x) => x.kind === 'secret').length, notReached: q.notReached.length } : null;
+      } catch {
+        return null;
+      }
+    })(),
     licence: licenceStatus(env),
-    harness: env.CLAUDE_PROJECT_DIR ? 'claude' : 'other',
+    // @comment -- "The agent the briefing speaks to, as its hook or plugin names it (--harness), so every capability question (hooks/lib/integrations.mjs) is asked of the right agent. Before this only Claude Code was told apart, by CLAUDE_PROJECT_DIR, and every other agent read as unknown; that guess stays for a caller that names none."
+    harness: typeof harness === 'string' && harness ? harness : env.CLAUDE_PROJECT_DIR ? 'claude' : 'other',
     prePr: prePrRegistered(root),
     shadow: userSkillsShadow(root, env),
     legacy: legacySkills(env),
     deadHooks: deadUserHooks({ ...env, HOME: env.HOME || homedir() }),
     autopilot: autopilotRegistered(root),
     proving: readProving(root),
+    // Whether the background pass may test on this machine's loopback (on by default; any narrower answer switches it off), and whether the person was told once.
+    background: backgroundState(root, facts.commonDir, env),
+    backgroundNotice: noticeGiven(facts.commonDir),
     workspace,
     workspaceCounts,
     errors,
@@ -827,7 +909,9 @@ export function runsHook(command, name) {
 }
 
 export function sessionHookRegistered(root, harness) {
-  const rel = harness === 'claude' ? '.claude/settings.json' : harness === 'codex' ? '.codex/hooks.json' : null;
+  // Settings files in Claude Code's hooks format (capabilities.json wired.format), where a SessionStart group runs the hook.
+  const wired = integration(harness).wired;
+  const rel = wired?.format === 'claude-settings' ? wired.file : null;
   if (!rel) return false;
   try {
     const groups = JSON.parse(readFileSync(join(root, rel), 'utf8'))?.hooks?.SessionStart;

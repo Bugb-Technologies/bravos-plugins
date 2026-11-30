@@ -1,0 +1,77 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "cursor",
+  "name": "Cursor",
+  "supported": true,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "sessionStart hook: additional_context",
+    "resume": null,
+    "compact": null,
+    "requires": "the workspace trusted in Cursor"
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": "Task tool; .cursor/agents"
+  },
+  "background": {
+    "value": "beside",
+    "mechanism": "is_background subagents"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "stop: followup_message (loop_limit 5)"
+  },
+  "personMessage": {
+    "value": false,
+    "mechanism": "user_message is honoured on pre-hooks only, not on sessionStart or stop"
+  },
+  "notifications": {
+    "hook": false,
+    "mechanism": "none documented"
+  },
+  "wired": {
+    "file": ".cursor/hooks.json",
+    "format": "cursor-hooks",
+    "events": [
+      "sessionStart",
+      "preToolUse",
+      "postToolUse"
+    ]
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://cursor.com/docs/agent/hooks",
+      "https://cursor.com/docs/agent/subagents",
+      "https://cursor.com/docs/cli/overview"
+    ],
+    "live": {
+      "date": "2026-11-29",
+      "version": "cursor-agent 2026.11.13-eacade1",
+      "seen": {
+        "sessionStart": "live",
+        "subagents": "live: the Task tool is listed"
+      },
+      "notes": [
+        "the CLI needs the workspace trusted first (asked once; the live run passed --trust for a scratch repo Bravos wrote)",
+        "Cursor also runs the hooks in .claude/settings.json"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "whether sessionStart fires on resume or compact",
+      "whether the CLI reads .cursor/hooks.json for every event",
+      "built-in completion sound or banner"
+    ]
+  }
+}

@@ -1,18 +1,18 @@
 # Bravos plugins
 
-Bravos 1.28.1 for the coding agent you already use. Each plugin carries the same 18
+Bravos 1.29.0 for the coding agent you already use. Each plugin carries the same 18
 skills and the guardlink MCP registration. The plugin ships hook scripts where
 supported; the session-start briefing loads by itself where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
 shows threat and record cards after an edit.
 
-**External toolchain required.** The plugin registers `guardlink mcp` over stdio;
+**External toolchain required.** The plugin registers `bravos guardlink mcp` over stdio;
 it does not bundle the GuardLink server executable. The plugin installer installs
 only the skills, hook scripts and MCP registration, not Bravos or its external
-CLIs. You install the Bravos toolchain separately: `bravos` and `guardlink`
-must be available on PATH, as must `cxg` for pentesting. After installing Bravos, run
-`bravos setup --tools -y` to install GuardLink and cxg, or install those CLIs by
-hand. The code graph, when used, is a separate Bravos-managed bundle installed by
+CLIs. You install Bravos separately (`npm install -g @bugb-technologies/bravos`),
+then run `bravos setup`: it installs Bravos's own GuardLink and cxg under
+`~/.bravos/tools` (cxg from its release binary, checked against a pinned SHA-256),
+which is what the hooks and the MCP launchers run. The code graph, when used, is a separate Bravos-managed bundle installed by
 `bravos setup` (or a manual `codegraph-mcp` on PATH); it is not bundled in the
 plugin. This plugin registers only GuardLink; repository setup can additionally
 register cxg and the code graph when installed.

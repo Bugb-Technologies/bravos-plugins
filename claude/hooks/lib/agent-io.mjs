@@ -2,10 +2,19 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const HARNESSES = ['claude', 'codex', 'cursor', 'agy', 'opencode', 'omp'];
+import * as claude from '../integrations/claude/adapter.mjs';
+import * as codex from '../integrations/codex/adapter.mjs';
+import * as cursor from '../integrations/cursor/adapter.mjs';
+import * as agy from '../integrations/agy/adapter.mjs';
+import * as opencode from '../integrations/opencode/adapter.mjs';
+import * as omp from '../integrations/omp/adapter.mjs';
+import { integration } from './integrations.mjs';
+
+// @comment -- "Each agent's payload and answer shapes live in its own folder (hooks/integrations/<agent>/adapter.mjs) beside what it can do (capabilities.json); this module picks the adapter and keeps what is shared: the Cursor-runs-Claude's-hooks rule, Antigravity's note queue, and whether the repository runs its own copy."
+const ADAPTERS = { claude, codex, cursor, agy, opencode, omp };
+export const HARNESSES = Object.keys(ADAPTERS);
 const SESSION = /^[A-Za-z0-9._-]{1,128}$/;
-// Cursor drops additional_context longer than this (and blocks with failClosed), so a note is cut to fit.
-const CURSOR_CONTEXT_MAX = 9500;
+const adapter = (harness) => ADAPTERS[harness] ?? claude;
 
 /** The --harness value a hook was started with; anything unknown reads as claude, the shape every hook began with. */
 export function harnessArg(argv) {
@@ -14,47 +23,23 @@ export function harnessArg(argv) {
   return HARNESSES.includes(v) ? v : 'claude';
 }
 
-const str = (v) => (typeof v === 'string' && v ? v : null);
-
-// @comment -- "The fields a hook needs, read from whichever agent sent the payload: the session id (session_id; Cursor's conversation_id; Antigravity's conversationId), the folder to find the repository from (cwd; Cursor's workspace_roots; Antigravity's workspacePaths), the tool and its input (Antigravity nests both in toolCall). A Claude-registered hook that Cursor runs (Cursor loads .claude/settings.json by default, and its payload carries cursor_version) is read as Cursor, so its answer is in Cursor's shape."
+// @comment -- "The fields a hook needs, read by the sending agent's adapter: the session id, the folder to find the repository from, the tool and its input. A Claude-registered hook that Cursor runs (Cursor loads .claude/settings.json by default, and its payload carries cursor_version) is read as Cursor, so its answer is in Cursor's shape."
 export function normalize(harness, payload, env = process.env) {
   const p = payload && typeof payload === 'object' ? payload : {};
-  const viaCursor = harness !== 'cursor' && typeof p.cursor_version === 'string';
-  const h = viaCursor ? 'cursor' : harness;
-  const roots = (xs) => (Array.isArray(xs) ? xs.find((x) => typeof x === 'string' && x) : null);
-  if (h === 'agy') {
-    const call = p.toolCall && typeof p.toolCall === 'object' ? p.toolCall : {};
-    return { harness: h, viaCursor, sessionId: str(p.conversationId), cwd: roots(p.workspacePaths) ?? str(p.cwd), toolName: str(call.name), toolInput: call.args && typeof call.args === 'object' ? call.args : {} };
-  }
-  return {
-    harness: h,
-    viaCursor,
-    sessionId: str(p.session_id) ?? str(p.conversation_id),
-    cwd: h === 'cursor' ? roots(p.workspace_roots) ?? str(env.CURSOR_PROJECT_DIR) ?? str(p.cwd) : str(p.cwd) ?? str(env.CLAUDE_PROJECT_DIR),
-    toolName: str(p.tool_name),
-    toolInput: p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {},
-  };
+  // Another agent can run a hook registered for this one; its adapter recognises its own payload (claimsPayload).
+  const via = HARNESSES.find((id) => id !== harness && ADAPTERS[id].claimsPayload?.(p));
+  const h = via ?? harness;
+  return { harness: h, viaCursor: via === 'cursor', ...adapter(h).normalize(p, env) };
 }
 
-// @comment -- "The record guard's answer in the agent's own shape. Allowing prints the agent's empty answer where one is needed: Cursor blocks the edit on output that is not JSON, so it always gets {}. A refusal names the reason where that agent hands it to the model: Cursor's CLI builds the model's tool error from user_message, the server path from agent_message, so both carry it."
-export function guardAnswer(harness, reason) {
-  if (!reason) return harness === 'cursor' || harness === 'agy' || harness === 'opencode' || harness === 'omp' ? {} : null;
-  if (harness === 'cursor') return { permission: 'deny', user_message: reason, agent_message: reason };
-  if (harness === 'agy' || harness === 'opencode' || harness === 'omp') return { decision: 'deny', reason };
-  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
-}
+/** The record guard's answer in the agent's own shape (its adapter's guardAnswer). */
+export const guardAnswer = (harness, reason) => adapter(harness).guardAnswer(reason || '');
 
-// @comment -- "The cards hook's answer in the agent's own shape: for the person a card (systemMessage) where the agent can show one, and for the model the line it must act on (additionalContext). Cursor shows a hook's output to the model only, so the card goes into additional_context with the instruction to show it, cut to fit Cursor's limit. Antigravity's PostToolUse cannot reach the model: its note is queued (queueNote) and this answer is {}. opencode and omp get both texts and put them in the tool result their plugin hands the model."
-export function cardsAnswer(harness, { systemMessage = '', additionalContext = '' } = {}) {
-  if (!systemMessage && !additionalContext) return harness === 'claude' || harness === 'codex' ? {} : {};
-  if (harness === 'cursor') {
-    const text = [additionalContext, systemMessage ? `Show the person this, as it is:\n${systemMessage}` : ''].filter(Boolean).join('\n');
-    return { additional_context: text.length > CURSOR_CONTEXT_MAX ? `${text.slice(0, CURSOR_CONTEXT_MAX - 1)}…` : text };
-  }
-  if (harness === 'agy') return {};
-  if (harness === 'opencode' || harness === 'omp') return { additionalContext: [additionalContext, systemMessage ? `Show the person this, as it is:\n${systemMessage}` : ''].filter(Boolean).join('\n') };
-  return { ...(systemMessage ? { systemMessage } : {}), hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
-}
+/** The cards hook's answer in the agent's own shape (its adapter's cardsAnswer). */
+export const cardsAnswer = (harness, texts = {}) => adapter(harness).cardsAnswer(texts);
+
+/** The session-start answer in the agent's own shape (its adapter's sessionAnswer): out holds what the person may see (systemMessage), text the briefing for the model. */
+export const sessionAnswer = (harness, out, text) => adapter(harness).sessionAnswer(text, out);
 
 const noteFile = (commonDir, sessionId) => (commonDir && typeof sessionId === 'string' && SESSION.test(sessionId) && !sessionId.startsWith('.') ? join(commonDir, 'bravos', 'agent-notes', `${sessionId}.json`) : null);
 
@@ -80,7 +65,7 @@ export function queueNote(commonDir, sessionId, text) {
   }
 }
 
-// @comment -- "Hands Antigravity the notes waiting for this session, once, as its PreInvocation injectSteps system message (the nested { systemMessage: { systemMessage } } shape its hooks contract requires), and clears them. Nothing waiting: {}."
+// @comment -- "Hands Antigravity the notes waiting for this session, once, as its PreInvocation injectSteps system message (the agy adapter's systemStep: the nested { systemMessage: { systemMessage } } shape, with no metadata), and clears them. Nothing waiting: {}."
 export function deliverNotes(commonDir, sessionId) {
   const file = noteFile(commonDir, sessionId);
   if (!file) return {};
@@ -92,7 +77,7 @@ export function deliverNotes(commonDir, sessionId) {
     return {};
   }
   const text = (Array.isArray(notes) ? notes : []).filter((n) => typeof n === 'string' && n).join('\n\n');
-  return text ? { injectSteps: [{ systemMessage: { systemMessage: text, metadata: { source: 'bravos' } } }] } : {};
+  return text ? { injectSteps: [agy.systemStep(text)] } : {};
 }
 
 // @comment -- "Whether the repository's .cursor/hooks.json registers this Bravos hook itself (bravos hook <name> --harness cursor). Then a copy that Cursor runs from .claude/settings.json stays quiet, so the person and the model hear each card and refusal once."
@@ -104,10 +89,11 @@ export function cursorRunsOwn(root, name) {
   }
 }
 
-const OWN_SETTINGS = { claude: '.claude/settings.json', codex: '.codex/hooks.json', agy: '.agents/hooks.json', cursor: '.cursor/hooks.json' };
+// The agents whose own settings file registers hooks as JSON (capabilities.json wired.file); plugin-file agents have no such registration to defer to.
+const ownSettings = (harness) => { const f = HARNESSES.includes(harness) ? integration(harness).wired?.file : null; return typeof f === 'string' && f.endsWith('.json') ? f : null; };
 // @comment -- "Whether the repository's own settings for this agent register the record guard (bravos hook record-guard --harness <agent>, not a plugin's --plugin form). Then a plugin's copy of the registration stays quiet, so the person and the model see the record once."
 export function repoRunsOwn(root, harness) {
-  const rel = OWN_SETTINGS[harness];
+  const rel = ownSettings(harness);
   if (!rel) return false;
   try {
     const text = readFileSync(join(root, rel), 'utf8');

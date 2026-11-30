@@ -1,6 +1,6 @@
 ---
 name: bravos-templatize
-description: "Turn the threat model's open exposures into correct, testable cxg templates in this session: follow guardlink's own translate method (the generated guardlink-translate skill, else the guardlink_translate MCP tool, else guardlink translate --stdout), validate what you write, keep replay kits apart from scan templates, steer cxg's own probe generation with repo-specific operator guidance, and record classes with no oracle as gaps. Use when asked to write pentest templates, make a finding testable, or prepare a retest kit."
+description: "Turn the threat model's open exposures into correct, testable cxg templates in this session: follow guardlink's own translate method (the generated guardlink-translate skill, else the guardlink_translate MCP tool, else guardlink translate --stdout), validate what you write, keep replay kits apart from scan templates, record repo-specific operator guidance for the probes you write (cxg never generates them), and record classes with no oracle as gaps. Use when asked to write pentest templates, make a finding testable, or prepare a retest kit."
 ---
 <!-- bravos:generated -->
 
@@ -31,7 +31,9 @@ description: "Turn the threat model's open exposures into correct, testable cxg 
 - Run a template, a scan or any probe; this skill writes and validates only.
 - Write a destructive check, or one that reaches beyond its single threat.
 - Put `@exposure_*` or `@threat_id` stamps in a hand-written template; cxg stamps claim identity itself.
+- In a cross-identity kit (`idor`, `privilege_escalation`, `cross_tenant`, `broken_access_control`, `session_replay`, `cross_server_confusion`; never an alias such as `records_api`, which cxg mis-handles), write as `evidence.cross_identity_overlap` anything but a marker the victim's data really holds and both arms' raw response text show verbatim: plain `[A-Za-z0-9_-]`, at least 3 characters, not all digits, not a JSON key name (`machine_id`) and not a `key:value` label with a numeric value. cxg's overlap match is a raw substring, so a key name or a number confirms without shared data; the replay helper refuses to record such a confirmation.
 - Fake proof for a class with no oracle; record it as unsupported.
+- Reach for another cxg mode (its generation, its deterministic templates or its pentest harness) when cxg cannot test a threat: Bravos only writes templates and runs `cxg scan`, so record could not test and write your own check.
 - Write `@accepts`, `@entitles` or `@confirmed`.
 
 ## Done when

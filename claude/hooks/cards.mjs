@@ -12,6 +12,10 @@ import { adoptedPrinciples, principlesForFile } from './lib/principles.mjs';
 import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
 import { allRecords } from './lib/records.mjs';
 import { touchedFiles } from './lib/cards.mjs';
+import { useBravosTools } from './lib/bravos-tools.mjs';
+
+// Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
+useBravosTools();
 
 // @comment -- "The after-edit note about the company's security design principles: when the edited file matches the paths an adopted principle names, one line for the agent naming that principle and its statement, so it keeps to it while it works. Statements come from principles.md, fingerprint-checked, cleaned to one line and cut short."
 function principleNote(root, toolInput) {

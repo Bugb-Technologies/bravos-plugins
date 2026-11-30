@@ -1,0 +1,53 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "windsurf",
+  "name": "Windsurf (Devin Desktop)",
+  "supported": false,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "SessionStart hook: additionalContext (.devin/hooks.v1.json; also reads .claude/settings.json)",
+    "resume": true,
+    "compact": null
+  },
+  "subagents": {
+    "value": null,
+    "mechanism": "not documented"
+  },
+  "background": {
+    "value": "after-request",
+    "mechanism": "not documented"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "Stop: decision block with a reason"
+  },
+  "personMessage": {
+    "value": null,
+    "mechanism": "not documented"
+  },
+  "notifications": {
+    "hook": null,
+    "mechanism": "not documented"
+  },
+  "wired": {
+    "file": null,
+    "format": null,
+    "events": []
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://docs.devin.ai/desktop/cascade/hooks.md",
+      "https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks.md"
+    ],
+    "live": null,
+    "unconfirmed": [
+      "subagents, background work, messages to the person and notifications"
+    ]
+  },
+  "toSupport": "A SessionStart entry in .devin/hooks.v1.json (or the Claude Code command it already reads from .claude/settings.json), and a Stop hook for the turn-end check; then a live session to fill the unknowns."
+}

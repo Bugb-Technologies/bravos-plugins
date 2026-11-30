@@ -1,0 +1,75 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "omp",
+  "name": "omp (oh-my-pi)",
+  "supported": true,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": true,
+    "mechanism": "extension: session_start and before_agent_start returning messages",
+    "resume": true,
+    "compact": null
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": "task tool"
+  },
+  "background": {
+    "value": "beside",
+    "mechanism": "async jobs, background bash"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "session_stop returns { continue: true }"
+  },
+  "personMessage": {
+    "value": true,
+    "mechanism": "ctx.ui.notify, sendMessage with display: true"
+  },
+  "notifications": {
+    "hook": false,
+    "mechanism": "ctx.ui.notify inside the TUI only"
+  },
+  "wired": {
+    "file": ".omp/extensions/bravos.js",
+    "format": "extension",
+    "events": [
+      "session_start",
+      "session_switch",
+      "before_agent_start",
+      "tool_call",
+      "tool_result"
+    ]
+  },
+  "checked": {
+    "docs": "2026-11-29",
+    "sources": [
+      "https://raw.githubusercontent.com/can1357/oh-my-pi/HEAD/docs/extensions.md",
+      "https://raw.githubusercontent.com/can1357/oh-my-pi/main/README.md"
+    ],
+    "live": {
+      "date": "2026-11-29",
+      "version": "omp 18.16.0",
+      "seen": {
+        "sessionStart": "live",
+        "subagents": "live: the task tool is listed"
+      },
+      "notes": [
+        "the briefing and the capability wording reached the model in print mode (omp -p)"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "whether session_start fires on compaction",
+      "OS-level notifications"
+    ]
+  }
+}

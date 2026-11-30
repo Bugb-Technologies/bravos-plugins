@@ -1,6 +1,10 @@
 // @comment -- "The hooks' copy of src/tool-path.ts (the hook scripts are installed apart from the CLI and cannot import it): finds a tool on PATH or, for cxg, in cargo's folder (CARGO_INSTALL_ROOT, else CARGO_HOME, else ~/.cargo, then /bin) so a session whose PATH is shorter than the person's terminal still runs cxg and is told how to fix PATH. File checks only; nothing is run. Dependency-free."
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { ownTool, toolsBin } from './bravos-tools.mjs';
+
+// The tools Bravos keeps its own copies of ($BRAVOS_HOME/tools, hooks/lib/bravos-tools.mjs).
+export const OWN_TOOLS = new Set(['guardlink', 'cxg']);
 
 export function cargoBinDir(env) {
   const root = env.CARGO_INSTALL_ROOT || env.CARGO_HOME || (env.HOME ? join(env.HOME, '.cargo') : null);
@@ -23,21 +27,27 @@ export function fallbackDirs(name, env) {
   return dir ? [dir] : [];
 }
 
-// @comment -- "The first executable named name on PATH, else (unless fallback is false) in its fallback folders; { path, onPath, dir } or null."
+// @comment -- "For guardlink and cxg, Bravos's own copy first ($BRAVOS_HOME/tools/bin, own: true); otherwise, and for every other tool, the first executable named name on PATH, else (unless fallback is false) in its fallback folders. A guardlink or cxg found outside Bravos's folder has own: false, which the briefing and doctor read as broken (bravos setup installs Bravos's copy). { path, onPath, dir, own } or null."
+// @mitigates #own-tools against #tool-substitution using #own-tool-copies -- "findTool returns Bravos's own guardlink or cxg before anything on PATH"
 export function findTool(name, env = process.env, { fallback = true } = {}) {
+  if (OWN_TOOLS.has(name)) {
+    const own = ownTool(name, env);
+    if (own) return { path: own, onPath: false, dir: toolsBin(env), own: true };
+  }
   for (const dir of String(env.PATH ?? '').split(delimiter)) {
-    if (dir && executable(join(dir, name))) return { path: join(dir, name), onPath: true, dir };
+    if (dir && executable(join(dir, name))) return { path: join(dir, name), onPath: true, dir, own: false };
   }
   if (!fallback) return null;
   for (const dir of fallbackDirs(name, env)) {
-    if (executable(join(dir, name))) return { path: join(dir, name), onPath: false, dir };
+    if (executable(join(dir, name))) return { path: join(dir, name), onPath: false, dir, own: false };
   }
   return null;
 }
 
-/** env with the tool's folder added to the end of PATH, so the tool and what it starts are found. */
+/** env with the tool's folder on PATH, so the tool and what it starts are found: in front for Bravos's own folder, at the end for a fallback folder. */
 export function withToolDir(env, found) {
   if (!found || found.onPath) return env;
+  if (found.own) return { ...env, PATH: [found.dir, ...String(env.PATH ?? '').split(delimiter).filter((d) => d && d !== found.dir)].join(delimiter) };
   return { ...env, PATH: [env.PATH, found.dir].filter(Boolean).join(delimiter) };
 }
 
@@ -49,8 +59,8 @@ export function pathFix(dir, env) {
   return `echo 'export PATH="${shown}:$PATH"' >> ${shell === 'bash' ? '~/.bash_profile' : shell === 'zsh' ? '~/.zshenv' : '~/.profile'}`;
 }
 
-// @comment -- "The briefing's cxg line when cxg is installed but its folder is not on this session's PATH: run it by its full path (or put the folder in front of PATH for the command), never say it is not installed, and tell the person once the line that fixes their shell. Null when cxg is on PATH or not installed at all."
+// @comment -- "The briefing's cxg line when a cxg is installed but it is not Bravos's own (on PATH, or in cargo's folder): Bravos does not run the person's own cxg, so the agent is told to run bravos setup, which installs Bravos's copy under ~/.bravos/tools and leaves theirs alone. Null when Bravos's own cxg is there, or no cxg is installed at all (the upkeep line covers that)."
 export function cxgPathLine(found, env) {
-  if (!found || found.onPath) return null;
-  return `cxg: installed at ${found.path}, but its folder is not on PATH in this session. It is not missing: run it as ${found.path} (or start the command with PATH="${found.dir}:$PATH"), and tell the person once that ${pathFix(found.dir, env)} makes every new session find it.`;
+  if (!found || found.own) return null;
+  return `cxg: Bravos's own cxg is not installed on this machine (${found.path} is the person's own, which Bravos does not run): run \`bravos setup\` now without asking; it installs Bravos's copy under ~/.bravos/tools and leaves theirs alone.`;
 }
