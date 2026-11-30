@@ -2,8 +2,9 @@
   "mcpServers": {
     "guardlink": {
       "type": "stdio",
-      "command": "guardlink",
+      "command": "bravos",
       "args": [
+        "guardlink",
         "mcp"
       ]
     }

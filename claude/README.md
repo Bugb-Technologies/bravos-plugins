@@ -76,12 +76,21 @@ can reach these destinations (some features are optional):
 - **A model API, only if you agree:** GuardLink's optional model-provider defaults
   are `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`,
   `openrouter.ai` and `api.deepseek.com`. Local models and custom base URLs are
-  configurable; cxg can also use a model API you configure to generate probes.
+  configurable. Bravos runs cxg for scans only and never asks it to generate probes
+  with a model.
   The skill asks before it spends; requests can include code or threat-model context.
-- **npm and crates.io (installation, separately invoked by you):**
-  `bravos setup --tools` installs guardlink and cxg through `registry.npmjs.org`,
-  `index.crates.io` and `static.crates.io`. Source-build pins can also fetch GitHub.
-  The session briefing checks `registry.npmjs.org` for Bravos updates.
+- **Installing Bravos's own tools (`bravos setup`, which you or your agent run):**
+  - GuardLink comes with the bravos package from `registry.npmjs.org`, which the
+    session briefing also checks for Bravos updates.
+  - cxg's release binary comes from `github.com` (served from
+    `release-assets.githubusercontent.com`) and is kept only if its SHA-256 matches
+    the pinned one. Where the release has no binary for your platform, cxg is built
+    with cargo from `crates.io`, `index.crates.io` and `static.crates.io`.
+  - cxg's browser parts, about 800 MB once per cxg release: the Python packages in
+    Bravos's lock, each checked by SHA-256, from `pypi.org` and
+    `files.pythonhosted.org`, and Playwright's Chromium from `cdn.playwright.dev`
+    (or its mirror `playwright.download.prss.microsoft.com`). `BRAVOS_NO_FETCH`
+    skips these downloads; GuardLink needs none.
 - **Optional desktop notifier:** with notifications enabled on macOS, Bravos setup
   downloads its signed notifier from `pub-e89c47f816b54f5c8e6c54335574be9b.r2.dev`.
 

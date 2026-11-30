@@ -5,8 +5,9 @@
   "contextFileName": "GEMINI.md",
   "mcpServers": {
     "guardlink": {
-      "command": "guardlink",
+      "command": "bravos",
       "args": [
+        "guardlink",
         "mcp"
       ]
     }

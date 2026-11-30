@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "guardlink": {
-      "command": "guardlink",
+      "command": "bravos",
       "args": [
+        "guardlink",
         "mcp"
       ]
     }
