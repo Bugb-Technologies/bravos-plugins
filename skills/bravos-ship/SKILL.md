@@ -3,6 +3,8 @@ name: bravos-ship
 description: "The no-mistakes security gate before a pull request: validate the threat model, lint the branch's new claims, fail on new exposure against the base, list undefended paths, annotate the change's gaps, and refuse to ship a confirmed-exploitable claim on a changed path. Use before `gh pr create`, `gh pr ready` or pushing for review, and whenever asked for a pre-PR, pre-merge or pre-push security check."
 ---
 <!-- bravos:generated -->
+
+> Paths that start with `SKILL_DIR/` are files in this skill's own folder, the folder that holds this SKILL.md.
 # Bravos ship: the security gate before a pull request
 
 ## When
@@ -30,8 +32,9 @@ description: "The no-mistakes security gate before a pull request: validate the 
     states: <n> open / <m> mitigated · untested <u> / confirmed <k> · stale <s> (guardlink ci)
     design rules touched: <each INV id and threat id whose file this branch changed, with its status from `bravos rules --json`, or "none">
     Not tested: <what no tool exercised, e.g. no live run, SAST not run>
+    Below it, before `gh pr create`, one line per enforced rule of a binding security decision record that this branch's changes touch: the record and rule ids, `kept:` and a few words of your own on how the change keeps it, e.g. `SDR-3 R1 kept: uploads still accept PDF only; the new route reuses the same check`. Find them with `bravos hook pre-pr --check` (it lists every rule the body must name), or `bravos records annotate SDR-n` for one record's enforced rules. Say what the change does to the rule; never copy the rule's text as the line. A change that breaks a rule is not "kept": stop and follow `SKILL_DIR/../bravos-records/SKILL.md` step 2. No record covers the changed files: leave the lines out.
     If the user asked for a PR, open it with this section in the body; otherwise print the section and stop.
-12. When the opt-in pre-PR hook is installed (`bravos setup --pre-pr-hook`), it reruns these gates on `gh pr create` and `gh pr ready` and blocks on lint errors, on a new exposure whose threat and asset ids are not both named in the PR body, on a confirmed claim on a changed file with no `@ticket` for it in that file, on a design rule that was holding when the branch changed a file it is enforced in after its last test and the PR body does not name it (its INV id or threat id; replaying its test with bravos-recheck clears it), and on any gate that fails to run (unknown); let it run. Before the PR exists, `bravos hook pre-pr --check` runs the same gates by hand and lists the new exposures the body must disclose.
+12. When the opt-in pre-PR hook is installed (`bravos setup --pre-pr-hook`), it reruns these gates on `gh pr create` and `gh pr ready` and blocks on lint errors, on a new exposure whose threat and asset ids are not both named in the PR body, on a confirmed claim on a changed file with no `@ticket` for it in that file, on a design rule that was holding when the branch changed a file it is enforced in after its last test and the PR body does not name it (its INV id or threat id; replaying its test with bravos-recheck clears it), and on any gate that fails to run (unknown); let it run. Before the PR exists, `bravos hook pre-pr --check` runs the same gates by hand and lists the new exposures the body must disclose. It also holds the PR on a security decision record: an enforced rule the change touches and the body does not name (add its line, step 11), an enforced rule of an adopted record with no place in the code under the changed files (place it: `bravos records annotate SDR-n`), or a break of a rule. When it holds the PR for a record rule, follow `SKILL_DIR/../bravos-records/SKILL.md` step 12: tell the person the ways it clears, and never write an exception or adopt a record for them.
 
 ## Never
 

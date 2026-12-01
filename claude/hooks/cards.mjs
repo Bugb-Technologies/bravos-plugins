@@ -9,8 +9,9 @@ import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, normalize, queueN
 import { audience } from './lib/audience.mjs';
 import { logWatchEvent } from './lib/snapshot.mjs';
 import { adoptedPrinciples, principlesForFile } from './lib/principles.mjs';
-import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
-import { allRecords } from './lib/records.mjs';
+import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleHandover, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
+import { readBindingRecords } from './lib/records.mjs';
+import { readCoach } from './lib/coach.mjs';
 import { touchedFiles } from './lib/cards.mjs';
 import { useBravosTools } from './lib/bravos-tools.mjs';
 
@@ -95,8 +96,12 @@ async function main() {
     // @comment -- "Security decision records after an edit: a new exposure of an adopted record rule's threat, or a removed check of one, is a card once per rule and file; and, from the first session, the first edit of a module the ledger says needs a record and has none gets one line per module per session (code with security claims outside the ledger, one per file), unless the person switched the nudge off. Only adopted records raise cards; a failure here leaves the threat cards as they are."
     let recordCards = [];
     let recordNote = '';
+    let ruleNote = '';
     try {
-      const records = allRecords(root);
+      // The records are read once for this call; one that cannot be read is said, and nothing else about records runs.
+      const bound = readBindingRecords(root);
+      if (bound.error) ruleNote = `Bravos could not read the security decision records here (${bound.error}), so their rules were not handed over after this edit (bravos records check).`;
+      const records = bound.records;
       const adopted = records.filter((r) => r.state === 'adopted');
       const files = touchedFiles(root, realInput(payload.tool_input));
       if (adopted.length && !cardsOff) {
@@ -104,13 +109,34 @@ async function main() {
         for (const c of recordCards) seen[recordCardKey(c)] = new Date().toISOString();
       }
       // The no-record nudge speaks from the first session: no adopted record is needed, only the person not having switched it off.
-      if (typeof payload.session_id === 'string' && prefs.nudge?.value !== 'off' && process.env.BRAVOS_RECORD_NUDGE !== 'off') {
-        const s = uncoveredFiles(root, files, readSession(commonDir, payload.session_id), records);
-        if ((s.files.length || s.modules.length) && writeSession(commonDir, payload.session_id, s.state)) recordNote = [s.modules.length ? moduleNudgeLine(s.modules) : '', s.files.length ? noRecordLine(s.files) : ''].filter(Boolean).join('\n');
+      const session = typeof payload.session_id === 'string' ? payload.session_id : null;
+      let state = session ? readSession(commonDir, session) : { read: {}, noRecord: {}, rules: {} };
+      let dirty = false;
+      if (session && prefs.nudge?.value !== 'off' && process.env.BRAVOS_RECORD_NUDGE !== 'off') {
+        const s = uncoveredFiles(root, files, state, records);
+        if (s.files.length || s.modules.length) {
+          state = s.state;
+          dirty = true;
+          recordNote = [s.modules.length ? moduleNudgeLine(s.modules) : '', s.files.length ? noRecordLine(s.files) : ''].filter(Boolean).join('\n');
+        }
       }
+      // @comment -- "After every edit of a covered file, the enforced rules that bind it, for the agent to check its change against (ruleHandover), once per file per turn: a turn is one prompt where the agent has a prompt hook (the coach counts them), else a quarter of an hour. Not a card and not switched off with cards: it is how a rule keeps being checked after the first edit."
+      if (adopted.length) {
+        const coach = session ? readCoach(commonDir, session) : null;
+        const turn = coach ? `p${coach.prompts}` : `t${Math.floor(Date.now() / 900000)}`;
+        const h = ruleHandover({ files, records, state, turn: session ? turn : null });
+        if (h.text) {
+          ruleNote = h.text;
+          state = h.state;
+          dirty = true;
+        }
+      }
+      // The nudge speaks only when its once-per-session mark was saved, as before; the rules are short enough to repeat.
+      if (session && dirty && !writeSession(commonDir, session, state)) recordNote = '';
     } catch {
       recordCards = [];
       recordNote = '';
+      ruleNote = '';
     }
     if (cards.length || recordCards.length) {
       writeSeen(commonDir, seen);
@@ -121,14 +147,14 @@ async function main() {
         ...(recordCards.length ? ['bravos · decision record', ...recordCards.slice(0, 3).map(renderRecordCard)] : []),
         ...(cards.length ? ['bravos · threat card', ...shown.map((c) => renderCard(c, { target, harness })), ...(more > 0 ? [`… and ${more} more: bravos watch lists them`] : []), 'Shown once per threat. bravos watch and the dashboard keep the list.'] : []),
       ].join('\n');
-      out = { systemMessage: text, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [recordCards.length ? recordAgentLine(recordCards) : '', cards.length ? agentLine(cards, { target, harness }) : '', note, recordNote].filter(Boolean).join('\n') } };
+      out = { systemMessage: text, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [recordCards.length ? recordAgentLine(recordCards) : '', cards.length ? agentLine(cards, { target, harness }) : '', note, recordNote, ruleNote].filter(Boolean).join('\n') } };
       for (const c of cards) logWatchEvent(root, { summary: `card: ${c.severity.toUpperCase()} ${c.threat} on ${c.asset} · ${c.file}${c.line ? `:${c.line}` : ''} · untested`, keys: [`bravos-card:${c.threat}`] });
       for (const c of recordCards) logWatchEvent(root, { summary: `record: ${c.record.id} ${c.rule.id} ${c.kind === 'break' ? 'broken' : 'check removed'} · ${c.file}`, keys: [`bravos-record:${c.record.id}`] });
       if (prefs.notify?.value === 'on' || process.env.BRAVOS_NOTIFY === 'on') {
         if (cards.length) notify(cards[0], basename(root), { root });
       }
-    } else if (recordNote) {
-      out = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [note, recordNote].filter(Boolean).join('\n') } };
+    } else if (recordNote || ruleNote) {
+      out = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [note, recordNote, ruleNote].filter(Boolean).join('\n') } };
     }
   } catch (e) {
     // Cards switched off still leave the principles note; anything else that failed shows nothing.

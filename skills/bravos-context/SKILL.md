@@ -1,15 +1,17 @@
 ---
 name: bravos-context
-description: "Learn what the software intends before judging its code, starting from the team's own design documents (PRDs, design docs, an earlier threat model; files or links, kept in the repository under .bravos/context/): for a project being researched (the default) draft its intent from upstream's own docs and ask only the scope decisions — configuration baseline, deployment, attackers in scope, unclear intended behaviours; for the user's own product run the owner interview — and get answers in bravos's review page, pre-filled with suggestions the team edits and confirms. Record them as .guardlink/intent.md plus actors, assets, invariant threats and boundaries in the threat model. Use when .guardlink/intent.md is missing, when asked to learn the app or its business logic, to say what matters or what is intended, before a first annotation pass or campaign, and after a large change to the product."
+description: "The intake page for what the software intends, replaced by SDR-0, the application's own security decision record (bravos-records, `bravos records new --app`), which an agent offers first. Use this skill only when the person asks for the intake page (bravos review intent) or the repository already keeps .guardlink/intent.md or .guardlink/intent-draft.json to refresh; it keeps working in 1.29. It learns the intent from the team's design documents (PRDs, design docs, an earlier threat model, kept under .bravos/context/): for a project being researched it drafts the intent from upstream's own docs and asks only the scope decisions, for the user's own product it runs the owner interview, on bravos's review page pre-filled with suggestions the team edits and confirms. It records .guardlink/intent.md plus actors, assets, invariant threats and boundaries in the threat model."
 ---
 <!-- bravos:generated -->
 
 > Paths that start with `SKILL_DIR/` are files in this skill's own folder, the folder that holds this SKILL.md.
 # Bravos context: what the product intends, so threats mean something
 
+**Replaced by SDR-0.** What the whole application intends now lives in SDR-0, the application's own security decision record: `bravos records new --app` writes it blank for the team to fill in, and `SKILL_DIR/../bravos-records/SKILL.md` (step 6) is how. Once approved it binds every change, like the company principles. When the person asks you to learn the app, say what matters or what is intended, offer SDR-0 first. This intake page keeps working in 1.29 (`bravos review intent`, `.guardlink/intent.md`): use it when the person asks for it, or to refresh an intent the repository already keeps.
+
 ## When
 
-- `.guardlink/intent.md` is missing, and bravos-annotate, bravos-campaign or the front door is about to judge code.
+- The person asked for the intake page, or `.guardlink/intent.md` exists and needs refreshing. When it is missing, offer SDR-0 first (above); run this only if they choose the intake.
 - The user asks you to learn the app, its business logic, what matters, or whether something is intended.
 - The product changed a lot (new roles, payments, tenants, a new surface); refresh the intent.
 

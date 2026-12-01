@@ -102,3 +102,41 @@ export function repoRunsOwn(root, harness) {
     return false;
   }
 }
+
+// The fields a shell tool carries its command in, across the agents: Claude Code, Codex, Cursor's Shell, omp's and opencode's bash (command), Antigravity's run_command (CommandLine), and an argv array joined.
+const COMMAND_KEYS = /^(?:command|cmd|commandline|command_line|script|argv|args)$/i;
+// @comment -- "The command a shell tool call is about to run, read from whichever field the agent puts it in (command, Antigravity's CommandLine, an argv array joined); null when the call carries none. Only the tool input is read."
+export function shellCommandOf(toolInput) {
+  if (!toolInput || typeof toolInput !== 'object') return null;
+  for (const [k, v] of Object.entries(toolInput)) {
+    if (!COMMAND_KEYS.test(k)) continue;
+    if (typeof v === 'string' && v) return v;
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v.join(' ');
+  }
+  return null;
+}
+
+// The bravos gate's entry in .guardlink/config.json pre_pr (src/guardlink.ts PRE_PR_ENTRY).
+const PRE_PR_CHECK = /\.bravos\/hooks\/pre-pr\.mjs --check|\bbravos hook pre-pr\b/;
+const runsPrePr = (c) => typeof c === 'string' && (c.includes('.bravos/hooks/pre-pr.mjs') || /\bbravos hook pre-pr(?![\w-])/.test(c));
+const commandsIn = (list) => (Array.isArray(list) ? list : []).flatMap((e) => (e && typeof e === 'object' ? (Array.isArray(e.hooks) ? e.hooks : [e]) : [])).map((h) => h?.command).filter((c) => typeof c === 'string');
+const readJson = (root, rel) => {
+  try {
+    return JSON.parse(readFileSync(join(root, rel), 'utf8'));
+  } catch {
+    return null;
+  }
+};
+// @comment -- "Where this repository opted in to the pre-PR gate (bravos setup --pre-pr-hook), agent by agent: Claude Code's and Codex's PreToolUse, Cursor's preToolUse, Antigravity's bravos group, and the gate's entry in GuardLink's pre_pr list, the record setup writes for every agent (the one an opencode- or omp-only repository has, since their plugin files are the same in every repository). Read-only; an unreadable file reads as not opted in."
+export function prePrWiring(root) {
+  const settings = (rel) => commandsIn(readJson(root, rel)?.hooks?.PreToolUse).some(runsPrePr);
+  return {
+    claude: settings('.claude/settings.json'),
+    codex: settings('.codex/hooks.json'),
+    cursor: commandsIn(readJson(root, '.cursor/hooks.json')?.hooks?.preToolUse).some(runsPrePr),
+    antigravity: commandsIn(readJson(root, '.agents/hooks.json')?.bravos?.PreToolUse).some(runsPrePr),
+    guardlink: (Array.isArray(readJson(root, '.guardlink/config.json')?.pre_pr) ? readJson(root, '.guardlink/config.json').pre_pr : []).some((e) => PRE_PR_CHECK.test(String(e?.command ?? ''))),
+  };
+}
+/** Whether the repository opted in to the pre-PR gate for any agent. */
+export const prePrOptedIn = (root) => Object.values(prePrWiring(root)).some(Boolean);

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { globMatch, oneLine, treeReader, validGlob } from './principles.mjs';
-import { allRecords, approvalContext, onDefault, ownersFor, readCodeowners, RECORDS_DIR } from './records.mjs';
+import { allRecords, appWide, approvalContext, onDefault, ownersFor, readCodeowners, RECORDS_DIR } from './records.mjs';
 
 export const LEDGER_FILE = `${RECORDS_DIR}/README.md`;
 export const LEDGER_MARK = '<!-- bravos:ledger v1 -->';
@@ -87,10 +87,11 @@ export const moduleForFile = (modules, file) => modules.find((m) => m.paths.some
 // @comment -- "The records that belong to a module: one whose module name is the module's, or whose paths cover any of the module's files (or, for a module whose code is not there yet, one that names the same glob). The record's own state decides the words."
 export function recordsOfModule(m, records, files) {
   const mine = moduleFiles(m, files);
-  return records.filter((r) => keyOf(r.module) === m.key || r.paths.some((g) => m.paths.includes(g)) || mine.some((f) => r.paths.some((g) => f.startsWith(literal(g)) && globMatch(g, f))));
+  // The application's record (SDR-0) is no module's own record, however much it covers.
+  return records.filter((r) => !appWide(r)).filter((r) => keyOf(r.module) === m.key || r.paths.some((g) => m.paths.includes(g)) || mine.some((f) => r.paths.some((g) => f.startsWith(literal(g)) && globMatch(g, f))));
 }
 
-const STATE_WORDS = { adopted: 'approved', proposed: 'proposed change', draft: 'draft', changed: 'changed after adoption', disputed: 'disputed', declined: 'declined' };
+const STATE_WORDS = { adopted: 'approved', proposed: 'proposed change', draft: 'draft', changed: 'changed after adoption', disputed: 'disputed', declined: 'declined', blank: 'blank, for its owner to fill in' };
 
 /** The Record column for a module: each of its records and state, or "needs one" / "none (optional)". */
 export function statusText(m, records) {
@@ -136,7 +137,10 @@ export function ledgerBrief(root) {
   if (!l.exists) return { exists: false };
   const needs = l.modules.filter((m) => m.needs === 'yes');
   const name = (m) => String(m.name).replace(/[^\p{L}\p{N} &_\-./]/gu, '').slice(0, 40);
-  return { exists: true, count: l.modules.length, needs: needs.length, withRecords: l.modules.filter((m) => m.records.length).length, missing: needs.filter((m) => !m.records.length).map(name), review: l.review?.state ?? 'unreviewed', problems: l.problems.length };
+  // A blank record (the plain template nobody has filled in) is counted apart: the module has a file, not yet a record.
+  const filled = (m) => m.records.some((r) => r.state !== 'blank');
+  const blank = (m) => !filled(m) && m.records.some((r) => r.state === 'blank');
+  return { exists: true, count: l.modules.length, needs: needs.length, withRecords: l.modules.filter(filled).length, blank: l.modules.filter(blank).length, missing: needs.filter((m) => !m.records.length).map(name), review: l.review?.state ?? 'unreviewed', problems: l.problems.length };
 }
 
 // @comment -- "bravos records ledger refresh: rewrites the two columns Bravos owns, the Record column from the records and the Owner column from CODEOWNERS (the owners of the module's files, last match wins as on GitHub; with no CODEOWNERS the team's own cell is kept). The team's rows, order and words are kept. Returns the new text and whether it changed."
@@ -212,6 +216,14 @@ const globSafe = (seg) => (/^[A-Za-z0-9_.\-]+$/.test(seg) ? seg : '*');
 // @comment -- "The first pass at modules, for the agent to review and a person to approve: features found from the folder layout (the first folder below src, app, api, routes and the like; the same name in several places is one feature with several paths, not one module per folder), each with its evidence: the stored documents' sections that name it, the threat-model assets its code carries claims about, and the code in it that decides access or reaches outside. A module is flagged as needing a record only with such evidence of security decisions or a name from the generic security domains; the rest are optional. Document sections that match no code are returned on their own, never invented into a module. The code graph's routes and auth boundary are not read here: on the Team plan the agent asks the graph and adjusts the list; without it, a feature split across folders with different names can show as two modules or be missed."
 export function proposeModules(root, opts = {}) {
   const files = (opts.files ?? repoFiles(root)).filter((f) => !SKIP_TOP.test(f) && !f.startsWith('.guardlink/'));
+  // @comment -- "With the code graph (opts.entries, its entry points: each a route, command or handler with the file it lives in and who may reach it), each feature also carries the entry points in its code: a feature that answers a route or a command makes decisions about who may do what, so it needs a record, and its evidence names the first few. Only names and counts reach the ledger."
+  const entriesOf = new Map();
+  for (const e of Array.isArray(opts.entries) ? opts.entries.slice(0, 5000) : []) {
+    const f = typeof e?.file_path === 'string' ? e.file_path.replace(/^\.\//, '') : '';
+    if (!f) continue;
+    if (!entriesOf.has(f)) entriesOf.set(f, []);
+    entriesOf.get(f).push({ name: oneLine(e.entry_name ?? e.handler_text ?? '', 80), access: typeof e.access_level === 'string' ? e.access_level : null });
+  }
   const read = opts.read ?? ((rel) => readSmall(root, rel));
   const features = new Map();
   for (const f of files) {
@@ -245,7 +257,10 @@ export function proposeModules(root, opts = {}) {
       if (DECIDES.test(text)) decides++;
     }
     const domain = DOMAINS.test(ft.key);
+    const entries = ft.files.flatMap((f) => entriesOf.get(f) ?? []);
+    const open = entries.filter((x) => x.access === 'public').length;
     const why = [
+      entries.length ? `answers ${entries.length} entry point${entries.length === 1 ? '' : 's'}${open ? ` (${open} public)` : ''} in the code graph` : '',
       decides ? `${decides} file${decides === 1 ? ' checks' : 's check'} access or reach outside` : '',
       assets.size ? `security claims about ${[...assets.keys()].slice(0, 3).join(', ')}` : '',
       domain ? `the name is a security domain (${ft.key})` : '',
@@ -253,6 +268,7 @@ export function proposeModules(root, opts = {}) {
     const evidence = [
       ...docs.slice(0, 3).map((d) => `${d.id} § ${d.heading}`),
       ...[...assets.entries()].slice(0, 3).map(([a, n]) => `asset ${a} (${n} claim${n === 1 ? '' : 's'})`),
+      ...(entries.length ? [`entry points: ${[...new Set(entries.map((x) => x.name).filter(Boolean))].sort().slice(0, 3).join(', ')}${entries.length > 3 ? ` and ${entries.length - 3} more` : ''}`] : []),
       `${ft.files.length} file${ft.files.length === 1 ? '' : 's'} in ${[...ft.dirs].length} place${ft.dirs.size === 1 ? '' : 's'}`,
     ];
     modules.push({ name: ft.name, key: ft.key, paths: [...ft.dirs].sort(), needs: why.length ? 'yes' : 'optional', why: why.length ? why.join('; ') : 'no access checks, outside calls or security claims seen', owner: '', record: '', evidence: evidence.join('; '), files: ft.files.length });

@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSyn
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { logicalFile, touchedFiles } from './cards.mjs';
 import { moduleForFile, readLedger } from './ledger.mjs';
-import { adoptedRecords, allRecords, recordsForFile, ruleOfThreat } from './records.mjs';
+import { adoptedRecords, allRecords, appWide, recordsForFile, ruleOfThreat } from './records.mjs';
+import { oneLine } from './principles.mjs';
 
 const SESSION = /^[A-Za-z0-9._-]{1,128}$/;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -24,12 +25,12 @@ export function sessionFile(commonDir, sessionId) {
 
 export function readSession(commonDir, sessionId) {
   const file = sessionFile(commonDir, sessionId);
-  const empty = { read: {}, noRecord: {} };
+  const empty = { read: {}, noRecord: {}, rules: {} };
   if (!file) return empty;
   try {
     const j = JSON.parse(readFileSync(file, 'utf8'));
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-    return j?.schema === SESSION_SCHEMA ? { read: obj(j.read), noRecord: obj(j.noRecord) } : empty;
+    return j?.schema === SESSION_SCHEMA ? { read: obj(j.read), noRecord: obj(j.noRecord), rules: obj(j.rules) } : empty;
   } catch {
     return empty;
   }
@@ -43,7 +44,7 @@ export function writeSession(commonDir, sessionId, state) {
   try {
     mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 });
     const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify({ schema: SESSION_SCHEMA, read: trim(state.read), noRecord: trim(state.noRecord) }) + '\n', { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ schema: SESSION_SCHEMA, read: trim(state.read), noRecord: trim(state.noRecord), rules: trim(state.rules ?? {}) }) + '\n', { mode: 0o600 });
     renameSync(tmp, file);
     return file;
   } catch {
@@ -130,6 +131,8 @@ export const approvedHow = (r) => (r.approval?.via === 'main' ? `approved on ${r
 export function recordBrief(r) {
   return [
     `${r.id} (${r.module}) governs this code: ${r.file}, ${approvedHow(r)}.`,
+    // While this branch changes or deletes the record, the approved text above is what binds, and the agent is told so.
+    ...(r.pending?.line ? [r.pending.line] : []),
     `Decision: ${r.decision}`,
     ...r.rules.map((x) => `${x.id} (${x.kind}): ${x.text}`),
     ...r.notABug.map((x) => `Not a bug: ${x}`),
@@ -144,7 +147,8 @@ export function guardDecision({ root, toolInput, state, records }) {
   const first = new Map();
   for (const f of files) {
     if (state.read[f]) continue;
-    for (const r of recordsForFile(adopted, f)) {
+    // The application's record (SDR-0) refuses no edit: it binds like the principles, through the briefing and the after-edit rules.
+    for (const r of recordsForFile(adopted.filter((x) => !appWide(x)), f)) {
       if (!first.has(r.id)) first.set(r.id, { record: r, files: [] });
       first.get(r.id).files.push(f);
     }
@@ -162,6 +166,39 @@ export function guardDecision({ root, toolInput, state, records }) {
     'Then make the edit again; it will go through. Follow the rules, and treat what is listed as not a bug as intended. If the change you were asked for goes against a rule, do not make it: tell the person which rule, how it was approved, and ask whether they want the decision changed. A changed record binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal); you cannot approve or adopt it.',
   ].join('\n');
   return { refuse, state: { ...state, read } };
+}
+
+// ---------------------------------------------------------------------------------------------
+// After an edit: the enforced rules of the file, for the agent to check its change against
+// ---------------------------------------------------------------------------------------------
+
+export const RULE_CHECK_ASK = "Check this change keeps each rule. If it can't, undo the part that breaks it, or stop and tell the person which rule and why.";
+
+// @comment -- "After an edit, the enforced rules that bind each edited file (the records as they bind: the approved version where this branch changes one), one line each with the rule's id and words, and a count of the guidance rules; once per file per turn (state.rules holds the turn each file was last handed over in), and nothing for a file no enforced rule covers. Bravos's own files (.guardlink/: records, their sidecars, the model) hand over nothing. Rule text was scanned for secrets by the records check and is cut to one line."
+export function ruleHandover({ files, records, state, turn }) {
+  const rules = { ...(state?.rules ?? {}) };
+  const byRecord = new Map();
+  for (const f of files ?? []) {
+    if (typeof f !== 'string' || !f || f.startsWith('.guardlink/')) continue;
+    const hits = recordsForFile((records ?? []).filter((r) => r?.state === 'adopted'), f).filter((r) => (r.rules ?? []).some((x) => x.kind === 'enforced'));
+    if (!hits.length || (turn && rules[f] === turn)) continue;
+    rules[f] = turn ?? '';
+    for (const r of hits) {
+      if (!byRecord.has(r.id)) byRecord.set(r.id, { record: r, files: [] });
+      byRecord.get(r.id).files.push(f);
+    }
+  }
+  if (!byRecord.size) return { text: '', state: { ...state, rules } };
+  const lines = ['Security decision rules for what you just edited:'];
+  for (const { record: r, files: fs } of byRecord.values()) {
+    const enforced = r.rules.filter((x) => x.kind === 'enforced');
+    const guidance = r.rules.length - enforced.length;
+    lines.push(`${fs.join(', ')}: ${r.id} (${oneLine(r.module, 60)})`);
+    for (const x of enforced) lines.push(`  ${r.id} ${x.id}: ${oneLine(x.text, 300)}`);
+    if (guidance) lines.push(`  plus ${guidance} guidance rule${guidance === 1 ? '' : 's'}: bravos records show ${r.id}`);
+  }
+  lines.push(RULE_CHECK_ASK);
+  return { text: lines.join('\n'), state: { ...state, rules } };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -296,7 +333,7 @@ export function uncoveredFiles(root, files, state, records = allRecords(root), l
   for (const rel of files) {
     const logical = logicalFile(rel);
     if (logical.startsWith('.guardlink/') || logical.startsWith('.bravos/')) continue;
-    if (recordsForFile(records, logical).length) continue;
+    if (recordsForFile(records.filter((x) => !appWide(x)), logical).length) continue;
     const m = ledger.exists ? moduleForFile(ledger.modules, logical) : null;
     if (m) {
       const key = `module:${m.key}`;
