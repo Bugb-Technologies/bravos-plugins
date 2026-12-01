@@ -93,7 +93,7 @@ export function draftBrief(root, m, opts = {}) {
   return { name: m.name, key, paths: m.paths, branch: draftBranch(key), evidence: m.evidence, why: m.why, files: files.slice(0, 40), moreFiles: Math.max(0, files.length - 40), documents: sections.map((s) => `${s.id} § ${s.heading}`), intent: intent.slice(0, 30) };
 }
 
-// @comment -- "The file a draft starts from: a drafted: header saying who drafted it and that it binds nobody until approved, the decision left as the team's placeholder, the rules and Not a bug sections empty with the drafting rules beside them in comments. The agent fills it in; bravos records check then holds every line to its source."
+// @comment -- "The file a draft starts from, in the plain template: a drafted: header saying who drafted it and that it binds nobody until approved; What this module does left as the team's placeholder; Always and never empty with the drafting rules beside it in comments (one plain line per rule, about 15 words, each citing its source); Allowed on purpose left for a person; What would hurt us most from the documents only. The agent fills it in; bravos records check then holds every line to its source and length."
 export function draftSkeleton(id, module, paths, today) {
   return [
     '---',
@@ -102,20 +102,20 @@ export function draftSkeleton(id, module, paths, today) {
     `paths: [${paths.join(', ')}]`,
     `drafted: by a coding agent on ${today}, for the team's review; binds nobody until approved`,
     '---',
-    `# ${module}: what was decided here`,
+    `# ${module}`,
     '',
-    '## Decision',
+    '## What this module does',
     DECISION_PLACEHOLDER,
-    '<!-- Replace the line above only with what a stored document, a confirmed intent rule or a person stated, citing it: (SRC-n § Section), (intent: INV-n) or (said by <name>). Never a decision the team did not make. -->',
+    '<!-- Replace the line above only with one or two lines a stored document, a confirmed intent rule or a person stated, citing it: (SRC-n § Section), (intent: INV-n) or (said by <name>). Never a decision the team did not make. -->',
     '',
-    '## Rules',
-    '<!-- One rule per line: "- R1 (enforced): <text> (SRC-n § Section)". Every rule cites its source. What the code does today is "(observed: <file>:<line>)": it is not a decision, so it is guidance until the team confirms it. -->',
+    '## Always and never',
+    '<!-- One rule per line, about 15 plain words a CXO can read (at most 25): "- R1 enforced: <text> (SRC-n § Section)". Every rule cites its source. What the code does today is "(observed: <file>:<line>)": it is not a decision, so it is guidance until the team confirms it. -->',
     '',
-    '## Why',
+    '## Allowed on purpose',
+    '<!-- Left for a person. Filled only from a stored document, a confirmed intent rule or a person\'s own words (said by <name>), never from the code: a line here makes behaviour look intended. Ask the person what looks wrong in this module and is intended. Bravos still tests that nobody else can. -->',
+    '',
+    '## What would hurt us most',
     '<!-- From the documents, cited; otherwise leave it for the team. -->',
-    '',
-    '## Not a bug',
-    '<!-- Left for the team. Filled only from a stored document, a confirmed intent rule or a person\'s own words (said by <name>), never from the code: a line here makes behaviour look intended. Ask the person what looks wrong in this module and is intended. -->',
     '',
   ].join('\n');
 }

@@ -1,4 +1,5 @@
 // @comment -- "Pure text builder for the session-start briefing, collect() which gathers its read-only guardlink, git and gh facts concurrently under a shared deadline (and renews a signed-in machine's device licence when it is due, through refresh.mjs — the one write it makes, to $BRAVOS_HOME only), and the runJson/runJsonAsync spawn wrappers; dependency-free so it can be copied verbatim into target repos."
+import { prePrOptedIn } from './agent-io.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -200,9 +201,15 @@ export function readRecordsBrief(root) {
   } catch {
     /* no ledger line */
   }
-  if (!all.length) return { adopted: [], drafts: [], changed: [], proposed: [], named: [], ledger };
+  if (!all.length) return { appState: null, adopted: [], drafts: [], changed: [], proposed: [], named: [], ledger };
   const adopted = all.filter((r) => r.state === 'adopted');
-  return { adopted: adopted.map((r) => ({ id: r.id, module: String(r.module).replace(/[^\p{L}\p{N} &_\-./]/gu, '').slice(0, 40) })), drafts: all.filter((r) => r.state === 'draft').map((r) => r.id), changed: all.filter((r) => r.state === 'changed' || r.state === 'disputed').map((r) => r.id), proposed: all.filter((r) => r.state === 'proposed').map((r) => r.id), named: adopted.filter((r) => r.approval?.via === 'name').map((r) => r.id), ledger };
+  // @comment -- "The application's record (SDR-0), when it binds: its enforced rules in its own words, cleaned to one short line each, and how many guidance rules it has, for the briefing to give every session like the company principles."
+  const app = adopted.find((r) => r.id === 'SDR-0');
+  const clean = (t) => String(t).replace(/[^\p{L}\p{N} &_\-./,;:()'’]/gu, '').slice(0, 200);
+  const appBrief = app ? { enforced: app.rules.filter((x) => x.kind === 'enforced').slice(0, 10).map((x) => `${x.id}: ${clean(x.text)}`), guidance: app.rules.filter((x) => x.kind !== 'enforced').length, pending: app.pending?.line ?? null } : undefined;
+  // Whether SDR-0 exists here at all (any state), so the Intent line and the next steps stop offering to write it.
+  const appState = all.find((r) => r.id === 'SDR-0')?.state ?? null;
+  return { ...(appBrief ? { app: appBrief } : {}), appState, adopted: adopted.map((r) => ({ id: r.id, module: String(r.module).replace(/[^\p{L}\p{N} &_\-./]/gu, '').slice(0, 40) })), drafts: all.filter((r) => r.state === 'draft').map((r) => r.id), changed: all.filter((r) => r.state === 'changed' || r.state === 'disputed').map((r) => r.id), pending: all.filter((r) => r.pending?.line).map((r) => r.pending.line), proposed: all.filter((r) => r.state === 'proposed').map((r) => r.id), named: adopted.filter((r) => r.approval?.via === 'name').map((r) => r.id), ledger };
 }
 
 // @comment -- "The briefing's line about security decision records, when the repository has any: which modules have an adopted record, that the agent asks which record covers a file before changing it (bravos records for <file>) and follows it, that what a record lists as not a bug is intended, and that a change against a rule is raised with the person first. Drafts and records changed after adoption are counted and said to bind nobody. Ids and module names only; the rules stay in the records, which the agent reads itself."
@@ -215,7 +222,9 @@ export function ledgerLine(l, prefs = null) {
   const missing = Array.isArray(l.missing) && l.missing.length ? `; no record yet: ${l.missing.slice(0, 6).join(', ')}${l.missing.length > 6 ? ` and ${l.missing.length - 6} more` : ''}` : '';
   const review = l.review === 'reviewed' ? 'reviewed' : l.review === 'proposed' ? 'proposed, not reviewed yet' : 'not reviewed';
   const ask = missing && !quiet ? ' When you first edit one of those this session, offer to draft its record (the after-edit hook reminds you once per module).' : '';
-  return `Module ledger (.guardlink/records/README.md, ${review}): ${n(l.count, 'module')}, ${l.withRecords} with records; ${l.needs} need one${missing}.${ask}${l.problems ? ` ${n(l.problems, 'row')} do not parse (bravos records ledger).` : ''}`;
+  // Blank records (the plain template, written by setup for each module's owner) are counted apart: a file, not yet a record.
+  const blank = Number.isInteger(l.blank) && l.blank > 0 ? `, ${l.blank} blank, waiting for ${l.blank === 1 ? 'its owner' : 'their owners'} to fill ${l.blank === 1 ? 'it' : 'them'} in` : '';
+  return `Module ledger (.guardlink/records/README.md, ${review}): ${l.withRecords} of ${n(l.count, 'module')} ${l.withRecords === 1 ? 'has' : 'have'} a record${blank}; ${l.needs} need one${missing}.${ask}${l.problems ? ` ${n(l.problems, 'row')} do not parse (bravos records ledger).` : ''}`;
 }
 
 export function recordsLine(r) {
@@ -225,6 +234,7 @@ export function recordsLine(r) {
   const changed = Array.isArray(r.changed) ? r.changed : [];
   const proposed = Array.isArray(r.proposed) ? r.proposed : [];
   const named = Array.isArray(r.named) ? r.named : [];
+  const pending = Array.isArray(r.pending) ? r.pending.filter((x) => typeof x === 'string').map((x) => x.replace(/[^\p{L}\p{N} &_\-./,;:()@'’]/gu, '').slice(0, 240)) : [];
   if (!adopted.length && !drafts.length && !changed.length && !proposed.length) return null;
   const list = (xs, show) => (xs.length > 8 ? `${xs.slice(0, 8).map(show).join(', ')} and ${xs.length - 8} more` : xs.map(show).join(', '));
   const rest = [
@@ -233,21 +243,29 @@ export function recordsLine(r) {
   ].filter(Boolean).join('; ');
   const unbound = (rest ? ` ${rest}: ${drafts.length + changed.length === 1 ? 'it binds' : 'they bind'} nobody until a person adopts ${drafts.length + changed.length === 1 ? 'it' : 'them'}, so tell the person.` : '')
     + (proposed.length ? ` ${list(proposed, (x) => x)} ${proposed.length === 1 ? 'is a proposed change' : 'are proposed changes'} on this branch: the default branch's text binds until a code owner approves the pull request that changes ${proposed.length === 1 ? 'it' : 'them'}.` : '')
-    + (named.length ? ` ${list(named, (x) => x)} ${named.length === 1 ? 'is' : 'are'} adopted by a typed name only, not verified.` : '');
+    + (named.length ? ` ${list(named, (x) => x)} ${named.length === 1 ? 'is' : 'are'} adopted by a typed name only, not verified.` : '')
+    // Which version applies while this branch changes a record: said in the record's own words, at most three.
+    + (pending.length ? ` ${pending.slice(0, 3).join(' ')}${pending.length > 3 ? ` And ${pending.length - 3} more (bravos records list).` : ''}` : '');
+  // SDR-0, the application's own record, binds like the company principles: every session, for every file.
+  const app = r.app && typeof r.app === 'object' && Array.isArray(r.app.enforced) ? r.app : null;
+  const appLine = app ? ` The application's record SDR-0 binds every change, like the company principles: ${app.enforced.length ? app.enforced.join('; ') : 'no enforced rule'}${app.guidance ? ` (plus ${app.guidance} guidance rule${app.guidance === 1 ? '' : 's'}: bravos records show SDR-0)` : ''}. Keep to it in all code; it refuses no edit, so it is on you.` : '';
   if (!adopted.length) return `Security decision records: none adopted yet in .guardlink/records/.${unbound}`;
-  return `Security decision records: ${adopted.length} adopted in .guardlink/records/ (${list(adopted, (x) => `${x.id} ${x.module}`)}), each the team's standard for the code its paths name. Before changing a file, run bravos records for <file> and read the record it names; follow its rules and treat what it lists as not a bug as intended. When a change would break a rule, say so and ask the person first. Change a record only when the person asks: the new text binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal).${unbound}`;
+  return `Security decision records: ${adopted.length} adopted in .guardlink/records/ (${list(adopted, (x) => `${x.id} ${x.module}`)}), each the team's standard for the code its paths name. Before changing a file, run bravos records for <file> and read the record it names; follow its rules and treat what it lists as not a bug as intended. When a change would break a rule, say so and ask the person first. Change a record only when the person asks: the new text binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal).${unbound}${appLine}`;
 }
 
-// @comment -- "The briefing's Intent line. Until a named person confirms what the product is for, it tells the agent to keep annotating against its own draft (drafting one first when there is none, without waiting for answers) and to ask the person once each session to confirm it on the intake page. Right after setup (a fresh hand-off marker) it says to begin in the first reply. A recorded decline is shown with its name and date, and ends the asking."
-function intentLine(intent, harness, gate, handoff = false) {
+// @comment -- "The briefing's Intent line. SDR-0, the application's own security decision record, replaces the intake: with no .guardlink/intent.md and no SDR-0, it has the agent offer SDR-0 first (bravos records new --app writes it blank for the team to fill in, bravos-records step 6), the intake page only if the person asks for it, and annotation goes on meanwhile; where SDR-0 exists it says so and offers nothing. An intent.md the repository already keeps still works as before: until a named person confirms it, the agent annotates against the draft and asks once each session to confirm it on the intake page (or the team declined, by name)."
+function intentLine(intent, harness, gate, handoff = false, appState = null) {
   const run = skillRef(harness, 'bravos-context');
+  const records = skillRef(harness, 'bravos-records');
   const open = !gate || gate.open !== false;
   const ask = ' Ask the person once this session to confirm it on the intake page (bravos review intent, a few minutes); keep working meanwhile, and never confirm anything for them.';
-  const begin = handoff && !open ? ` Setup just finished here and the person expects Bravos to begin: in your first reply, draft the context (${run}, without waiting for answers), start annotating, and show them the intake page. If their first message asks for something else, do that and start this alongside.` : '';
+  const offer = `offer the person SDR-0, the application's own record: bravos records new --app writes it blank for the team to fill in, in their own words (${records} step 6); once approved it binds every change, like the company principles. The older intake page (${run}) only if they ask for it`;
+  const begin = handoff && !open ? ` Setup just finished here and the person expects Bravos to begin: in your first reply, ${offer}, and start annotating. If their first message asks for something else, do that and start this alongside.` : '';
   const declined = gate?.state === 'declined' ? `declined by ${gate.by} on ${gate.at}` : '';
   if (intent.status === 'none') {
-    if (declined) return `Intent: ${declined} — severities are not calibrated to the product; ${run} when the team is ready`;
-    return `Intent: none yet — draft it with ${run} (without waiting for answers) and annotate against that draft.${open ? '' : ask}${begin}`;
+    if (appState) return `Intent: kept in SDR-0, the application's own record (${appState === 'adopted' ? 'binding' : appState}; bravos records show SDR-0)${appState === 'adopted' ? '' : `: its owner fills it in and approves it (${records})`}`;
+    if (declined) return `Intent: ${declined} — severities are not calibrated to the product; when the team is ready, ${offer}`;
+    return `Intent: none yet — ${offer}. Annotation goes on meanwhile; never write the record's decisions yourself.${begin}`;
   }
   if (intent.status === 'draft') return `Intent: draft (${intent.invariants} invariants, ${intent.drafts} items unconfirmed${declined ? `; context ${declined}` : ''}) — annotate against this draft; its design rules are tested and can block pull requests, labelled as drafts.${open ? '' : ask}`;
   return `Intent: confirmed (${intent.invariants} invariants)`;
@@ -438,7 +456,7 @@ export function buildBriefing(inputs) {
   else if (i.inFlight.prs > 0 || i.inFlight.files > 0) {
     tail.push(`In flight by teammates: ${i.inFlight.files} files in ${i.inFlight.prs} open PRs`);
   }
-  if (i.intent && typeof i.intent === 'object') tail.push(intentLine(i.intent, i.harness, i.gate, i.handoff === true));
+  if (i.intent && typeof i.intent === 'object') tail.push(intentLine(i.intent, i.harness, i.gate, i.handoff === true, i.records?.appState ?? null));
   const documents = contextLine(i.context, i.harness);
   if (documents) tail.push(documents);
   const principles = principlesLine(i.principles);
@@ -921,17 +939,9 @@ export function sessionHookRegistered(root, harness) {
   }
 }
 
-// @comment -- "True when a harness settings file in the repo registers bravos's pre-PR gate; read-only, and unreadable files read as off."
+// @comment -- "True when the repository opted in to bravos's pre-PR gate for any agent (Claude Code, Codex, Cursor, Antigravity, or GuardLink's pre_pr list, which an opencode- or omp-only repository keeps): agent-io.mjs prePrOptedIn. Read-only, and unreadable files read as off."
 export function prePrRegistered(root) {
-  for (const rel of ['.claude/settings.json', '.codex/hooks.json']) {
-    try {
-      const groups = JSON.parse(readFileSync(join(root, rel), 'utf8'))?.hooks?.PreToolUse;
-      if (Array.isArray(groups) && groups.some((g) => arr(g?.hooks).some((h) => typeof h?.command === 'string' && runsHook(h.command, 'pre-pr')))) return true;
-    } catch {
-      /* not registered here */
-    }
-  }
-  return false;
+  return prePrOptedIn(root);
 }
 
 // @comment -- "True when a harness settings file in the repo registers bravos's autopilot Stop hook; read-only, unreadable files read as off."
@@ -1013,6 +1023,7 @@ const SKILL_HINT = {
   'bravos-resync': 'carry old work',
   'bravos-recheck': 'recheck a fix',
   'bravos-context': 'record intent',
+  'bravos-records': 'app record (SDR-0)',
   'bravos-annotate': 'cover unannotated',
   'bravos-templatize': 'write templates',
   bravos: 'where to start',
@@ -1027,8 +1038,10 @@ export function quickStart(inputs, harness) {
   const picks = [];
   if (inputs?.stale || arr(inputs?.stranded).length > 0) picks.push('bravos-resync');
   if (arr(ci?.confirmed).length > 0) picks.push('bravos-recheck');
-  // Context first: with no intent, or one nobody has confirmed, the context skill is the start, ahead of everything else.
-  if (inputs?.intent?.status === 'none' || inputs?.gate?.open === false) picks.push('bravos-context');
+  // What the app intends first: with no intent and no SDR-0, the application's own record (bravos-records) is the start;
+  // an intent.md nobody has confirmed still goes to the context skill, which keeps it.
+  if (inputs?.intent?.status === 'none' && !inputs?.records?.appState) picks.push('bravos-records');
+  else if (inputs?.intent?.status === 'draft' && inputs?.gate?.open === false) picks.push('bravos-context');
   const cov = ci?.summary?.coverage;
   if (cov && num(cov.source_files) > num(cov.annotated_files)) picks.push('bravos-annotate');
   if (arr(g.next?.queue).some((q) => q?.state === 'untested')) picks.push('bravos-templatize');
@@ -1267,7 +1280,7 @@ export function buildBanner(inputs, opts = {}) {
   }
   lines.push(rule);
   const shortcuts = hooksLocked(i)
-    ? `App intent   ${sk('bravos-context')}     Write report   ${sk('bravos-report')}`
+    ? `App record   ${sk('bravos-records')}     Write report   ${sk('bravos-report')}`
     : `Before a PR   ${sk('bravos-ship')}     Find routes   ${sk('bravos-codegraph')}`;
   const guide = 'All commands  bravos guide';
   lines.push(...wrap(wide ? shortcuts + '     ' + guide : shortcuts, width));

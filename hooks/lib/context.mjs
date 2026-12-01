@@ -525,10 +525,12 @@ export function contextGate(root, fs = { readFileSync, join }) {
     state,
     message:
       (state === 'none'
-        ? 'Context not recorded yet: nobody has said what this product is meant to do.'
-        : 'Context not confirmed yet: the intent here is the agent\'s draft, and no named person has confirmed it.') +
-      ' Annotation goes on regardless, judged against the draft (with no intent yet, the bravos-context skill drafts one first, without waiting for answers).' +
-      ' Ask the person once this session to confirm it on the intake page: bravos review intent.' +
+        ? 'Context not recorded yet: nobody has said what this product is meant to do.' +
+          ' Offer the person SDR-0, the application\'s own record, first: bravos records new --app writes it blank for the team to fill in (the bravos-records skill). The intake page (the bravos-context skill, bravos review intent) still works, for a team that asks for it.' +
+          ' Annotation goes on regardless.'
+        : 'Context not confirmed yet: the intent here is the agent\'s draft, and no named person has confirmed it.' +
+          ' Annotation goes on regardless, judged against the draft.' +
+          ' Ask the person once this session to confirm it on the intake page: bravos review intent.') +
       ' A team that chooses to go without records that by a named person: bravos context decline --by "<name>".',
   };
 }

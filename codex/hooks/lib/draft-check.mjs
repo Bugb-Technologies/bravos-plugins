@@ -10,6 +10,15 @@ const DOC = /\((SRC-[1-9][0-9]{0,4})\s*§\s*([^)]{1,120})\)/g;
 const INTENT = /\(intent:\s*(INV-[0-9]{1,4})\)/gi;
 const SAID = /\(said by\s+([^)]{2,80})\)/gi;
 
+/** The longest a drafted rule may be, in words, its citations not counted: one plain line a CXO can read (the drafting aims at about 15). */
+export const MAX_RULE_WORDS = 25;
+
+// @comment -- "A rule's words, its citations ((SRC-n § Section), (intent: INV-n), (said by <name>), (observed: <file>:<line>)) left out, for the drafting length check."
+export function ruleWords(text) {
+  const t = String(text ?? '').replace(OBSERVED, ' ').replace(DOC, ' ').replace(INTENT, ' ').replace(SAID, ' ');
+  return t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
 /** The sources a line of a drafted record cites. */
 export function sourcesOf(text) {
   const t = String(text ?? '');
@@ -85,6 +94,9 @@ export function draftProblems(record, reader) {
   for (const r of record.rules) {
     const s = sourcesOf(r.text);
     verify(r.id, s);
+    // @comment -- "A drafted rule is one plain line: more than MAX_RULE_WORDS words (citations not counted) is a problem, so the draft goes back to its author before anyone reviews it."
+    const words = ruleWords(r.text);
+    if (words > MAX_RULE_WORDS) problems.push(`${id} ${r.id} is ${words} words; a drafted rule is one plain line of about 15 words (at most ${MAX_RULE_WORDS}, citations not counted), so a CXO can read it. Split it into two rules or say it more simply`);
     if (!decided(s) && !s.observed.length) problems.push(`${id} ${r.id} says nowhere where it comes from: cite (SRC-n § Section), (intent: INV-n), (said by <name>) or, for what the code does today, (observed: <file>:<line>)`);
     else if (!decided(s)) {
       observed.push(r.id);

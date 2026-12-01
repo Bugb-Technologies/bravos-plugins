@@ -11,6 +11,7 @@ const FILES = {
   omp: new URL('../integrations/omp/capabilities.json', import.meta.url),
   windsurf: new URL('../integrations/windsurf/capabilities.json', import.meta.url),
   pi: new URL('../integrations/pi/capabilities.json', import.meta.url),
+  hermes: new URL('../integrations/hermes/capabilities.json', import.meta.url),
 };
 export const INTEGRATIONS = Object.keys(FILES);
 

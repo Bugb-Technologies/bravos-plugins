@@ -1,0 +1,79 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "hermes",
+  "name": "Hermes Agent",
+  "supported": false,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": false,
+    "mechanism": "no project-level hook: the Bravos block in AGENTS.md (loaded into the system prompt) tells the agent to run the briefing; Hermes's own shell hooks live only in the person's ~/.hermes/config.yaml",
+    "resume": null,
+    "compact": null
+  },
+  "subagents": {
+    "value": null,
+    "mechanism": "delegate_task tool; not checked with Bravos"
+  },
+  "background": {
+    "value": "after-request",
+    "mechanism": "not checked with Bravos"
+  },
+  "turnEnd": {
+    "hook": false,
+    "canContinue": false,
+    "mechanism": "no project-level hook"
+  },
+  "personMessage": {
+    "value": null,
+    "mechanism": "not checked with Bravos"
+  },
+  "notifications": {
+    "hook": false,
+    "mechanism": "no project-level hook"
+  },
+  "instructions": {
+    "value": true,
+    "mechanism": "AGENTS.md chain from the git root to the working directory (CLAUDE.md only when there is no AGENTS.md); scanned for prompt injection, and the Bravos block passes"
+  },
+  "projectSkills": {
+    "value": true,
+    "mechanism": ".agents/skills (and .hermes/skills), loaded only after the person runs hermes skills trust in the repository; each SKILL.md passes Hermes's skills_guard scan"
+  },
+  "mcp": {
+    "value": false,
+    "mechanism": "mcp_servers only in the person's ~/.hermes/config.yaml, no project file; Bravos does not write it"
+  },
+  "wired": {
+    "file": null,
+    "format": null,
+    "events": []
+  },
+  "checked": {
+    "docs": "2026-12-01",
+    "sources": [
+      "https://github.com/NousResearch/hermes-agent",
+      "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",
+      "https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks",
+      "https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp"
+    ],
+    "live": {
+      "date": "2026-12-01",
+      "version": "Hermes Agent v0.22.7 (b200f5bc60e3)",
+      "seen": {
+        "instructions": "Hermes's own context loader on a repository set up by bravos setup --agent all: AGENTS.md loaded, not blocked, the briefing line present",
+        "skills": "untrusted: 29 project skills found, none loaded; after hermes skills trust: all 29 load, none quarantined"
+      },
+      "notes": [
+        "checked with Hermes's own code and a throwaway HERMES_HOME, without a model session"
+      ]
+    },
+    "unconfirmed": [
+      "whether the model runs the briefing line from AGENTS.md in a live session",
+      "skill_view resolution inside a live session, beyond Hermes's skill index",
+      "subagents, background work and messages to the person, with Bravos"
+    ]
+  },
+  "toSupport": "The AGENTS.md block and the skills work today (bravos setup --agent hermes, then hermes skills trust). A briefing at session start would need a pre_llm_call shell hook, and the GuardLink and cxg tools an mcp_servers entry, both in the person's own ~/.hermes/config.yaml (Hermes has no project-level file for either); writing that file is the person's decision, so Bravos does not."
+}

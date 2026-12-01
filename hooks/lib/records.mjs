@@ -12,13 +12,16 @@ export const RECORDS_DIR = '.guardlink/records';
 export const ANSWERS_DIR = '.guardlink/records-answers';
 export const ANSWERS_SCHEMA = 'bravos.review-answers/v1';
 export const CHECK_SCHEMA = 'bravos.records-check/v1';
-export const ID = /^SDR-[1-9][0-9]{0,3}$/;
+export const ID = /^SDR-(?:0|[1-9][0-9]{0,3})$/;
+// @comment -- "SDR-0 is the application's own record (records new --app), replacing the intake page: what the whole application must always and never do. It binds like the company principles: the briefing gives its rules every session and the after-edit hook hands them over, but no edit is refused for it, a module record is still each module's own, and a pull request names an SDR-0 rule only when SDR-0's paths are narrower than every file (**)."
+export const APP_RECORD = 'SDR-0';
+export const appWide = (r) => r?.id === APP_RECORD;
 export const RULE_ID = /^R[1-9][0-9]?$/;
 export const RULE_KINDS = ['enforced', 'guidance'];
 export const EXCEPTIONS_FILE = '.guardlink/records-exceptions.json';
 export const EXCEPTIONS_SCHEMA = 'bravos.record-exceptions/v1';
 export const MAX_EXCEPTION_DAYS = 365;
-export const FILE_NAME = /^(SDR-[1-9][0-9]{0,3})(?:-[a-z0-9][a-z0-9-]{0,60})?\.md$/;
+export const FILE_NAME = /^(SDR-(?:0|[1-9][0-9]{0,3}))(?:-[a-z0-9][a-z0-9-]{0,60})?\.md$/;
 const MAX_RECORDS = 500;
 const MAX_RULES = 40;
 const MAX_PATHS = 40;
@@ -31,9 +34,9 @@ const number = (id) => Number(String(id).slice(4));
 // The document
 // ---------------------------------------------------------------------------------------------
 
-// @comment -- "Reads the small header a record starts with: lines between two --- rows, each `key: value`; paths is a [a, b] list on one line or `- a` rows under `paths:`. Only record, module, paths and drafted (who drafted it, for a record a coding agent wrote for review) are read; anything else is named as a problem so a typo is not silently ignored. Not a YAML parser: a record's header is three plain fields."
+// @comment -- "Reads the small header a record starts with: lines between two --- rows, each `key: value`; paths is a [a, b] list on one line or `- a` rows under `paths:`. Only record, module, owner (optional: CODEOWNERS-style handles, @user or @org/team, whose review approves it), paths and drafted (who drafted it, for a record a coding agent wrote for review) are read; anything else is named as a problem so a typo is not silently ignored. Not a YAML parser: a record's header is a few plain fields."
 function parseHeader(lines) {
-  const out = { record: '', module: '', paths: [], drafted: '', problems: [], end: 0 };
+  const out = { record: '', module: '', owner: [], paths: [], drafted: '', problems: [], end: 0 };
   if (lines[0]?.trim() !== '---') {
     out.problems.push('must start with a header between two --- lines (record, module, paths)');
     return out;
@@ -67,7 +70,12 @@ function parseHeader(lines) {
       else if (!value.trim()) inPaths = true;
       else out.paths.push(value.trim().replace(/^["']|["']$/g, ''));
     } else if (key === 'drafted') out.drafted = oneLine(value, 160);
-    else out.problems.push(`header field "${key}" is not one of record, module, paths, drafted`);
+    else if (key === 'owner') {
+      for (const h of value.replace(/^\[|\]$/g, '').split(/[\s,]+/).map((x) => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean).slice(0, 10)) {
+        if (/^@[\w.-]+(?:\/[\w.-]+)?$/.test(h)) out.owner.push(h);
+        else out.problems.push(`owner "${oneLine(h, 60)}" is not a CODEOWNERS handle (@user or @org/team)`);
+      }
+    } else out.problems.push(`header field "${key}" is not one of record, module, owner, paths, drafted`);
   }
   return out;
 }
@@ -88,6 +96,10 @@ function sections(lines) {
 }
 
 const NB_FIELD = /^\s+[-*]\s+(for|where|holds if|kind)\s*:\s*(.*)$/i;
+
+// @comment -- "The plain template's section names and the ones they replace, one to one: What this module does is the Decision, Always and never the Rules, Allowed on purpose the Not a bug list; What would hurt us most is new, stored and shown, and checks nothing. A record in either form reads the same, so an existing record keeps its fingerprint."
+const SECTION_NAMES = { decision: ['decision', 'what this module does'], rules: ['rules', 'always and never'], notABug: ['not a bug', 'allowed on purpose'], why: ['why'], hurts: ['what would hurt us most'] };
+const section = (sec, key) => SECTION_NAMES[key].map((n) => sec.get(n)).find((x) => x !== undefined) ?? [];
 
 // @comment -- "The Not a bug section as items: each top-level bullet is one item (an optional NB1: id), and its indented for:, where:, holds if: and kind: lines are that item's fields. Any other indented bullet is read as before, as an item of its own, so a record written before these fields parses as it always did and keeps its fingerprint. The fields are cleaned to one line each."
 export function notABugItems(rows = []) {
@@ -157,23 +169,26 @@ export function parseRecord(text, file = '') {
   const paths = [...new Set(head.paths)].slice(0, MAX_PATHS);
   for (const p of paths) if (!validGlob(p)) problems.push(`path "${oneLine(p, 80)}" is not a repository glob (letters, digits, . _ - / * ? { } , only; no leading / and no ..)`);
   if (!paths.length) problems.push('the header needs "paths: [<glob>, …]", the code this record covers');
-  const decision = oneLine((sec.get('decision') ?? []).join(' '), 1200);
-  if (!decision) problems.push('needs a "## Decision" section');
+  const decision = oneLine(section(sec, 'decision').join(' '), 1200);
+  // A record of the plain template nobody has filled in yet: every section empty. It is listed as blank and binds nobody; it is not a failure.
+  const ruleRows = bullets(section(sec, 'rules'));
+  const blank = !decision && !ruleRows.length && !notABugItems(section(sec, 'notABug')).length;
+  if (!decision && !blank) problems.push('needs a "## Decision" section (in the plain template, "## What this module does")');
   const rules = [];
   const seen = new Set();
-  for (const b of bullets(sec.get('rules')).slice(0, MAX_RULES)) {
-    const m = /^(R[1-9][0-9]?)\s*\((enforced|guidance)\)\s*:\s*(.+)$/i.exec(b);
+  for (const b of ruleRows.slice(0, MAX_RULES)) {
+    const m = /^(R[1-9][0-9]?)\s*(?:\((enforced|guidance)\)|(enforced|guidance))\s*:\s*(.+)$/i.exec(b);
     if (!m) {
-      problems.push(`rule not understood: "${oneLine(b, 80)}" (write "R1 (enforced): …" or "R1 (guidance): …")`);
+      problems.push(`rule not understood: "${oneLine(b, 80)}" (write "R1 enforced: …" or "R1 guidance: …"; "R1 (enforced): …" reads the same)`);
       continue;
     }
-    const rule = { id: m[1].toUpperCase(), kind: m[2].toLowerCase(), text: oneLine(m[3], 600) };
+    const rule = { id: m[1].toUpperCase(), kind: (m[2] ?? m[3]).toLowerCase(), text: oneLine(m[4], 600) };
     if (seen.has(rule.id)) problems.push(`rule ${rule.id} appears twice`);
     seen.add(rule.id);
     rules.push(rule);
   }
-  if (!rules.length) problems.push('needs a "## Rules" section with at least one rule');
-  const nb = notABugItems(sec.get('not a bug'));
+  if (!rules.length && !blank) problems.push('needs a "## Rules" section with at least one rule (in the plain template, "## Always and never")');
+  const nb = notABugItems(section(sec, 'notABug'));
   const nbIds = new Set();
   for (const x of nb) {
     if (nbIds.has(x.id)) problems.push(`Not a bug ${x.id} appears twice`);
@@ -198,6 +213,8 @@ export function parseRecord(text, file = '') {
     id,
     file,
     module: head.module,
+    owner: head.owner,
+    blank,
     drafted: head.drafted,
     paths: paths.filter(validGlob).sort(),
     title,
@@ -205,7 +222,8 @@ export function parseRecord(text, file = '') {
     rules,
     notABug: nb.map((x) => x.line),
     notABugItems: nb,
-    why: oneLine((sec.get('why') ?? []).join(' '), 1200),
+    why: oneLine(section(sec, 'why').join(' '), 1200),
+    hurts: bullets(section(sec, 'hurts')).map((x) => oneLine(x, 300)).slice(0, 20),
     problems,
   };
 }
@@ -271,7 +289,7 @@ export function readAdoptionFiles(reader) {
 
 // @comment -- "What the adoptions make of one record as it reads now. Adopted: at least one named person adopted exactly this text (same fingerprint) with every path they adopted still covered, and nobody who answered it said no. Changed: people adopted it, but none of them this text, or a path they adopted was taken out; the record binds nobody until someone adopts it again. Disputed: someone adopted this text and someone else said no to it. Draft: nobody has answered. Deterministic and order-free."
 // @mitigates #records against #forged-record using #record-fingerprint -- "A record counts as adopted only while its rules, decision and not-a-bug list hash to what a named person adopted and none of the adopted paths was removed; any other text is reported as changed and binds no agent"
-export function recordState(record, files, ctx = null) {
+export function recordState(record, files, ctx = null, counterpart = undefined) {
   const hash = fingerprint(record);
   const adopters = [];
   const stale = [];
@@ -296,7 +314,7 @@ export function recordState(record, files, ctx = null) {
   decliners.sort(byName);
   // @comment -- "With a default branch, the record's exact text there is its approval: the same bytes on this branch means it binds, approved by whatever review that branch requires (see approvalWords). Different text from what the default branch holds is a proposed change, which binds once it is approved there, or once a person adopts it by name (the fallback). A record the default branch does not have yet is a draft unless adopted by name. Without a default branch only typed-name adoption counts, as before."
   if (ctx?.ref) {
-    const there = onDefault(ctx, record.file);
+    const there = counterpart === undefined ? onDefault(ctx, record.file) : counterpart;
     if (there !== null && normal(there) === normal(record.text)) return { state: 'adopted', hash, adopters, stale, decliners, approval: { via: 'main', ref: ctx.ref, asOf: ctx.asOf, review: ctx.review.enforced, reason: ctx.review.reason } };
     if (adopters.length && !decliners.length) return { state: 'adopted', hash, adopters, stale, decliners, approval: { via: 'name', by: adopters.map((a) => a.by) } };
     if (there !== null) return { state: 'proposed', hash, adopters, stale, decliners, approval: null };
@@ -317,9 +335,12 @@ const git = (root, args) => {
 const normal = (t) => String(t ?? '').replace(/\r\n?/g, '\n');
 
 // @comment -- "The remote default branch as this clone last saw it (refs/remotes/origin/HEAD, e.g. origin/main), the time of the last fetch (FETCH_HEAD), and whether code-owner review is enforced there, read from the cache bravos records check fills with gh (never fetched here, so a hook stays fast and offline). Null when the clone has no origin default branch: then only typed-name adoption counts."
-export function approvalContext(root) {
-  const ref = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.trim().replace(/^refs\/remotes\//, '');
+export function approvalContext(root, base = null) {
+  // CI names the base branch (origin/<base_ref>), where a clone's origin/HEAD is usually not set.
+  const ref = (typeof base === 'string' && /^[\w./-]+$/.test(base) && !base.startsWith('-') ? base : null) ?? git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.trim().replace(/^refs\/remotes\//, '');
   if (!ref) return null;
+  // A default branch this clone cannot read (a shallow or damaged clone) is treated as absent, never guessed at.
+  if (!git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) return null;
   const common = git(root, ['rev-parse', '--git-common-dir'])?.trim();
   const dir = common ? (common.startsWith('/') ? common : join(root, common)) : null;
   let asOf = null;
@@ -342,6 +363,46 @@ export function approvalContext(root) {
 
 /** A file as the default branch holds it, or null when it is not there. */
 export const onDefault = (ctx, file) => (ctx ? git(ctx.root, ['show', `${ctx.ref}:${file}`]) : null);
+
+// @comment -- "Why records cannot be compared with an approved version here, in one line, or null when they can: not a git repository, no origin default branch (origin/HEAD unset), or one this clone cannot read. Then a branch's edit to a record is judged by typed-name adoptions only, as before."
+export function approvalUnavailable(root) {
+  if (git(root, ['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true') return 'records are not compared with an approved version here: this is not a git repository, so only typed-name adoptions bind';
+  const ref = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.trim().replace(/^refs\/remotes\//, '');
+  if (!ref) return 'records are not compared with an approved version here: this clone has no default branch (origin/HEAD is not set; git remote set-head origin --auto sets it), so a branch\'s edit to a record is judged by typed-name adoptions only';
+  if (!git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) return `records are not compared with an approved version here: origin/HEAD names ${ref}, which this clone cannot read (git fetch origin), so a branch's edit to a record is judged by typed-name adoptions only`;
+  return null;
+}
+
+// @comment -- "The records the default branch holds, by id: each file in its .guardlink/records/ read with git show, never written into the working tree. What binds while a branch changes, renames or deletes a record."
+function defaultRecords(ctx) {
+  const out = new Map();
+  if (!ctx) return out;
+  const names = git(ctx.root, ['ls-tree', '--name-only', `${ctx.ref}:${RECORDS_DIR}`]);
+  for (const name of String(names ?? '').split('\n').map((x) => x.trim()).filter((n) => n.endsWith('.md') && n !== 'README.md').slice(0, MAX_RECORDS)) {
+    const file = `${RECORDS_DIR}/${name}`;
+    const text = onDefault(ctx, file);
+    if (text === null || text.length > 1024 * 1024) continue;
+    const parsed = parseRecord(text, file);
+    if (parsed.id && !out.has(parsed.id)) out.set(parsed.id, { file, text, parsed });
+  }
+  return out;
+}
+
+// @comment -- "The text a named person adopted, found again in the record's own git history: the newest committed version (at most 50 back) whose fingerprint matches an adoption of it and whose paths cover every path that adoption names. An adoption file alone is never trusted for the text, because anyone can write one; only a version the repository really held counts. Null when no such version is in this clone."
+function adoptedVersion(root, file, adoptions) {
+  if (!root || !adoptions.length) return null;
+  const shas = String(git(root, ['log', '-n', '50', '--format=%H', '--', file]) ?? '').split('\n').filter((x) => /^[0-9a-f]{40}$/.test(x));
+  for (const c of shas) {
+    const text = git(root, ['show', `${c}:${file}`]);
+    if (text === null) continue;
+    const parsed = parseRecord(text, file);
+    if (parsed.problems.length) continue;
+    const hash = fingerprint(parsed);
+    const by = adoptions.filter((a) => a.hash === hash && a.paths.every((p) => parsed.paths.includes(p)));
+    if (by.length) return { text, parsed, hash, by, commit: c };
+  }
+  return null;
+}
 
 /** How strong an approval on the default branch is, in words: what it proves and what it does not. */
 export function approvalWords(a) {
@@ -432,6 +493,12 @@ export function checkRecords(reader, opts = {}) {
   // With the repository root, a record's approval is read from the default branch (approvalContext); without it, from typed-name adoptions only.
   const ctx = opts.approval ?? (opts.root ? approvalContext(opts.root) : null);
   const parsed = readRecords(reader);
+  // @mitigates #records against #forged-record using #approved-version-binds -- "while this branch changes, renames, breaks or deletes a record, the version the default branch holds (or the committed text a named person adopted) is what binds the guard, the after-edit checks, the rule checks and the pre-PR gate; a local edit never weakens a record before its change is approved"
+  const approved = defaultRecords(ctx);
+  const codeowners = readCodeowners(reader);
+  const reviewOf = (file) => { const o = ownersFor(codeowners, file); return o.length ? o.join(', ') : 'no CODEOWNERS entry names its owner'; };
+  const reviewOwners = (file) => (codeowners ? ownersFor(codeowners, file) : null);
+  const rowOf = (r, s, pending = null) => ({ id: r.id, file: r.file, module: r.module, owner: r.owner ?? [], title: r.title, paths: r.paths, decision: r.decision, rules: r.rules, notABug: r.notABug, notABugItems: r.notABugItems, why: r.why, hurts: r.hurts ?? [], ...s, ...(pending ? { pending } : {}) });
   const { files, skipped } = readAdoptionFiles(reader);
   const problems = [];
   const notes = [];
@@ -443,7 +510,25 @@ export function checkRecords(reader, opts = {}) {
     for (const f of scanSecrets(r.text).slice(0, 5)) problems.push(`${where}:${f.line} looks like it holds ${an(f.rule)}; a record is committed and read by every agent, so take it out`);
     for (const f of scanPaths(r.text, opts.who).slice(0, 5)) problems.push(`${where}:${f.line} names a local path (${f.rule}); write a repository path instead`);
     if (!r.id || r.problems.length) continue;
-    const s = recordState({ ...r, text: r.text }, files, ctx);
+    // @comment -- "The owner a record names, against CODEOWNERS: a code owner's review is what approves a record, so an owner the CODEOWNERS file does not give the record's file to is noted (never a failure), as is an owner with no CODEOWNERS file at all."
+    if (r.owner?.length) {
+      const co = reviewOwners(r.file);
+      if (co === null) notes.push(`${r.id} names its owner (${r.owner.join(', ')}), but this repository has no CODEOWNERS file, so no review makes that owner approve it (bravos records codeowners --owner ${r.owner[0]} shows the lines)`);
+      else if (!r.owner.some((o) => co.some((c) => c.toLowerCase() === o.toLowerCase()))) notes.push(`${r.id} names ${r.owner.join(', ')} as its owner, but CODEOWNERS gives ${r.file} to ${co.length ? co.join(', ') : 'nobody'}; make them match, since a code owner's review is what approves it`);
+    }
+    // This record's approved copy: the same file on the default branch, else the file there with the same id (a rename does not escape it).
+    const sameFile = ctx ? onDefault(ctx, r.file) : null;
+    const main = sameFile !== null ? { file: r.file, text: sameFile, parsed: parseRecord(sameFile, r.file) } : approved.get(r.id) ?? null;
+    // @comment -- "A record is blank only when nothing approved stands behind it: no filled-in copy on the default branch (same file, else same id) and no typed-name adoption of it. A branch that empties an approved or adopted record is a change like any other, so the approved or adopted text keeps binding (#191); emptying a record never escapes it."
+    // @mitigates #records against #forged-record using #approved-version-binds -- "a record emptied on a branch is not blank while the default branch holds a filled-in copy or a person adopted it: it is a proposed change, and the approved text binds"
+    const approvedFilled = !!main && !main.parsed.problems.length && !main.parsed.blank;
+    const adoptedByName = files.some((f) => isObject(f.answers[r.id]) && isObject(f.answers[r.id].adopted));
+    if (r.blank && !approvedFilled && !adoptedByName) {
+      records.push({ ...rowOf(r, { state: 'blank', hash: fingerprint(r), adopters: [], stale: [], decliners: [], approval: null }) });
+      notes.push(`${r.id} (${r.file}) is blank: its owner fills in what the module does, its always-and-never rules and what is allowed on purpose; it binds nobody until then`);
+      continue;
+    }
+    const s = recordState({ ...r, text: r.text }, files, ctx, ctx ? (main ? main.text : null) : undefined);
     // A holds if: names the check a by-design item rests on; it must point at a file and line that exist.
     for (const x of r.notABugItems ?? []) {
       const f = intendedFields(x, r.paths);
@@ -460,42 +545,72 @@ export function checkRecords(reader, opts = {}) {
       problems.push(...d.problems);
       notes.push(...d.notes);
     }
-    const row = { id: r.id, file: r.file, module: r.module, title: r.title, paths: r.paths, decision: r.decision, rules: r.rules, notABug: r.notABug, notABugItems: r.notABugItems, why: r.why, ...s };
+    const row = rowOf(r, s);
+    // What applies while this branch's text waits for approval: the default branch's version, or the committed text a named person adopted.
+    if (s.state === 'proposed' && main) {
+      if (main.parsed.id === r.id && !main.parsed.problems.length) {
+        const line = `${r.id} is being changed on this branch; the approved version still applies until the PR merges (review: ${reviewOf(main.file)}).`;
+        row.applies = rowOf(main.parsed, { state: 'adopted', hash: fingerprint(main.parsed), adopters: [], stale: [], decliners: [], approval: { via: 'main', ref: ctx.ref, asOf: ctx.asOf, review: ctx.review.enforced, reason: ctx.review.reason } }, { kind: 'changed', file: r.file, line });
+      } else notes.push(`${r.id}: the approved version on ${ctx.ref} (${main.file}) does not parse, so it cannot be enforced in place of this branch's text; ${r.id} binds nobody until its change is approved`);
+    } else if (s.state === 'changed') {
+      const adoptions = files.map((f) => ({ by: f.by, date: f.date, a: f.answers[r.id] })).filter((x) => isObject(x.a) && x.a.verdict !== 'no' && isObject(x.a.adopted) && typeof x.a.adopted.hash === 'string').map((x) => ({ by: x.by, date: x.date, hash: x.a.adopted.hash, paths: Array.isArray(x.a.adopted.paths) ? x.a.adopted.paths.filter((p) => typeof p === 'string') : [] }));
+      const v = adoptedVersion(opts.root, r.file, adoptions);
+      if (v) {
+        const names = v.by.map((x) => x.by).join(', ');
+        const line = `${r.id} is being changed on this branch; the version ${names} adopted still applies until the new text is approved (review: ${reviewOf(r.file)}) or adopted by name (bravos records adopt ${r.id}).`;
+        row.applies = rowOf({ ...v.parsed, file: r.file }, { state: 'adopted', hash: v.hash, adopters: v.by.map((x) => ({ by: x.by, date: x.date })), stale: [], decliners: [], approval: { via: 'name', by: v.by.map((x) => x.by) } }, { kind: 'changed', file: r.file, line, commit: v.commit });
+      } else if (opts.root) notes.push(`${r.id}: the text adopted by name is not in this clone's history, so none of it can be enforced in place of the changed text`);
+    }
     records.push(row);
     const names = (xs) => xs.map((x) => x.by).join(', ');
     if (s.state === 'changed') problems.push(`${r.id} (${where}) was changed after ${names(s.stale)} adopted it: ${s.stale[0].reason}. It binds nobody until a person adopts this text (bravos records adopt ${r.id}, at their own terminal) or the adopted text is restored`);
     else if (s.state === 'disputed') problems.push(`${r.id} (${where}) is adopted by ${names(s.adopters)} and declined by ${names(s.decliners)}; they need to settle it`);
-    else if (s.state === 'proposed') notes.push(`${r.id} (${where}) differs from ${ctx.ref}: a proposed change that binds once approved there (a code owner's review of its pull request) or adopted by name (bravos review records); until then ${ctx.ref}'s text is the approved one`);
+    else if (s.state === 'proposed') notes.push(`${r.id} (${where}) differs from ${ctx.ref}: a proposed change that binds once approved there (a code owner's review of its pull request) or adopted by name (bravos review records); until then ${ctx.ref}'s text is the approved one, and it is what binds`);
     else if (s.state === 'draft' && ctx?.ref) notes.push(`${r.id} (${where}) is a draft: it is not on ${ctx.ref} yet, so it binds nobody. It is approved when its pull request is reviewed and merges there; the weaker fallback is a person adopting it by name (bravos records adopt ${r.id}, at their own terminal)`);
     else if (s.state === 'draft') notes.push(`${r.id} (${where}) is a draft: nobody has adopted it, so it binds nobody yet (bravos records adopt ${r.id}, at a person's own terminal)`);
     else if (s.state === 'declined') notes.push(`${r.id} (${where}) was declined by ${names(s.decliners)}`);
     if (Array.isArray(opts.files)) for (const g of r.paths) if (!opts.files.some((f) => globMatch(g, f))) notes.push(`${r.id}: path ${g} matches no file in the repository; if the code moved, add its new place`);
   }
+  // A record the default branch holds that this branch deleted, or broke so it no longer parses, still binds as approved.
+  for (const [id, m] of approved) {
+    if (records.some((x) => x.id === id) || m.parsed.problems.length) continue;
+    const broken = parsed.some((p) => p.id === id || p.file === m.file);
+    const line = `${id} is ${broken ? 'changed on this branch so it no longer parses' : 'deleted on this branch'}; the approved version still applies until the PR merges (review: ${reviewOf(m.file)}).`;
+    records.push(rowOf(m.parsed, { state: 'adopted', hash: fingerprint(m.parsed), adopters: [], stale: [], decliners: [], approval: { via: 'main', ref: ctx.ref, asOf: ctx.asOf, review: ctx.review.enforced, reason: ctx.review.reason } }, { kind: broken ? 'broken' : 'deleted', file: m.file, line }));
+    notes.push(line);
+  }
+  records.sort((a, b) => number(a.id) - number(b.id));
+  // What binds: each record as approved, the approved version wherever this branch's text differs.
+  const effective = records.map((r) => r.applies ?? r);
+  if (!ctx && opts.root && parsed.length) {
+    const why = approvalUnavailable(opts.root);
+    if (why) notes.push(why);
+  }
   // Exceptions people approved: well formed, for an adopted record's enforced rule; an ended one is only noted.
   const ex = readRecordExceptions(reader);
   problems.push(...ex.problems);
   for (const e of ex.exceptions) {
-    const r = records.find((x) => x.id === e.record);
+    const r = effective.find((x) => x.id === e.record);
     if (!r || !r.rules.some((x) => x.id === e.rule && x.kind === 'enforced')) problems.push(`${EXCEPTIONS_FILE}: the exception for ${e.record} ${e.rule} in ${e.where} names no enforced rule of a record here`);
     else if (!liveException(e, opts.now ?? new Date())) notes.push(`the exception for ${e.record} ${e.rule} in ${e.where} ended on ${e.until}; bravos records except --clear-expired removes it`);
   }
   // An exception the default branch already holds went through that branch's review; one only on this branch, or without a default branch, rests on a typed name.
   const mainEx = ctx ? onDefault(ctx, EXCEPTIONS_FILE) ?? '' : '';
   for (const e of ex.exceptions) e.approval = ctx && e.hash && mainEx.includes(e.hash) ? { via: 'main', ref: ctx.ref, review: ctx.review.enforced } : { via: 'name', by: [e.by] };
-  return { schema: CHECK_SCHEMA, exists: parsed.length > 0, ok: problems.length === 0, records, adopted: records.filter((r) => r.state === 'adopted'), exceptions: ex.exceptions, problems, notes, approval: ctx ? { ref: ctx.ref, asOf: ctx.asOf, review: ctx.review } : null };
+  return { schema: CHECK_SCHEMA, exists: parsed.length > 0 || approved.size > 0, ok: problems.length === 0, records, effective, adopted: effective.filter((r) => r.state === 'adopted'), exceptions: ex.exceptions, problems, notes, approval: ctx ? { ref: ctx.ref, asOf: ctx.asOf, review: ctx.review } : null };
 }
 
 // @comment -- "The check as lines for a terminal or a CI log: each record with its state, then the notes, then each problem."
 export function formatCheck(result) {
   if (!result.exists) return ['records: none here (.guardlink/records/ is empty). Ask your agent to draft one for a module: "write a security decision record for <module>" (bravos-records).'];
-  const state = (r) => (r.state === 'adopted' ? approvalWords(r.approval) || `adopted by ${r.adopters.map((a) => a.by).join(', ')}` : r.state === 'proposed' ? 'proposed change, binds once approved' : r.state);
+  const state = (r) => (r.applies ? `${r.state === 'proposed' ? 'proposed change' : 'changed'} on this branch; the ${r.applies.approval?.via === 'main' ? `approved version on ${r.applies.approval.ref}` : 'version adopted by name'} applies until it is approved` : r.pending ? `${r.pending.kind} on this branch; the approved version on ${r.approval?.ref} applies` : r.state === 'adopted' ? approvalWords(r.approval) || `adopted by ${r.adopters.map((a) => a.by).join(', ')}` : r.state === 'proposed' ? 'proposed change, binds once approved' : r.state);
   const lines = result.records.map((r) => `${r.id}  ${r.module}  ${state(r)}  ${r.rules.length} rule${r.rules.length === 1 ? '' : 's'}  (${r.paths.join(', ')})`);
   for (const n of result.notes) lines.push(`note: ${n}`);
   if (result.ok) return [...lines, 'records check passed'];
   return [...lines, ...result.problems.map((p) => `✗ ${p}`), `records check failed: ${result.problems.length} problem${result.problems.length === 1 ? '' : 's'}`];
 }
 
-// @comment -- "The adopted records as the working tree holds them, for the briefing and (later) the hooks and the gate: only records that parse and whose text is what a named person adopted. An empty list when there are none or anything cannot be read. Never throws."
+// @comment -- "The records that bind here, for the briefing, the hooks and the gate: each record as approved (its text on the default branch, or what a named person adopted), and, while this branch changes or deletes one, the approved version with a pending note saying so. An empty list when there are none or anything cannot be read. Never throws."
 export function adoptedRecords(root) {
   try {
     return checkRecords(treeReader(root), { root }).adopted;
@@ -504,10 +619,58 @@ export function adoptedRecords(root) {
   }
 }
 
-/** Every record with its state, for the briefing's count of drafts. Never throws. */
+// @comment -- "The records that bind, read once for a hook call, and whether they could be read: an error stays a note, so a hook fails open and says so."
+export function readBindingRecords(root) {
+  try {
+    return { records: checkRecords(treeReader(root), { root }).effective, error: null };
+  } catch (e) {
+    return { records: [], error: String(e?.message ?? e).split('\n')[0].slice(0, 200) };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Enforced rules a branch must name (the pre-PR gate and its CI step)
+// ---------------------------------------------------------------------------------------------
+
+/** The line each rule is named by in a pull request's body. */
+export const RULE_LINE_FORMAT = 'SDR-n Rk kept: <one line on how this change keeps the rule>';
+const recordFile = (f) => f.startsWith('.guardlink/');
+
+// @comment -- "The enforced rules of the records that bind (adopted, the approved version where this branch changes one) whose paths cover a file this branch changes, with those files. Bravos's own files (.guardlink/, the records and sidecars themselves) cover nothing here: a record's change is held on its own."
+export function rulesToName(records, changed) {
+  const out = [];
+  const files = (Array.isArray(changed) ? changed : []).filter((f) => typeof f === 'string' && f && !recordFile(f));
+  for (const r of records ?? []) {
+    if (r?.state !== 'adopted') continue;
+    // The application's record covering every file binds like the principles: its rules are not named in each pull request.
+    if (appWide(r) && (r.paths ?? []).includes('**')) continue;
+    const mine = files.filter((f) => (r.paths ?? []).some((g) => globMatch(g, f)));
+    if (!mine.length) continue;
+    for (const rule of r.rules ?? []) if (rule.kind === 'enforced') out.push({ record: r.id, rule: rule.id, text: oneLine(rule.text, 300), files: mine.slice(0, 5), more: Math.max(0, mine.length - 5) });
+  }
+  return out;
+}
+
+// @comment -- "Whether a pull request body names one rule: a line carrying the record and rule ids as whole tokens (SDR-3 R1, never SDR-3 R10 or SDR-30 R1), followed on that line by a few words on how the change keeps it (kept: and punctuation do not count as words)."
+export function ruleNamed(body, record, rule) {
+  const id = new RegExp(`(?<![\\w-])${record.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+${rule}(?![\\w])(.*)$`, 'i');
+  for (const line of String(body ?? '').split(/\r?\n/)) {
+    const m = id.exec(line);
+    if (m && m[1].replace(/^[\s:–—-]*(kept\b)?[\s:–—-]*/i, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().length >= 8) return true;
+  }
+  return false;
+}
+
+/** The rules of rulesToName a body does not name, in the order given. */
+export const unnamedRules = (body, list) => (list ?? []).filter((x) => !ruleNamed(body, x.record, x.rule));
+
+/** One rule as the gate and the CI step list it. */
+export const ruleListLine = (x) => `  - ${x.record} ${x.rule}: ${x.text} (${x.files.join(', ')}${x.more ? ` and ${x.more} more` : ''})`;
+
+/** Every record with its state as it binds (the approved version where this branch changes one), for the briefing, the cards and the by-design checks. Never throws. */
 export function allRecords(root) {
   try {
-    return checkRecords(treeReader(root), { root }).records;
+    return checkRecords(treeReader(root), { root }).effective;
   } catch {
     return [];
   }
@@ -643,8 +806,35 @@ const isMain = (() => {
 
 if (isMain) {
   const [cmd] = process.argv.slice(2);
+  if (cmd === 'rule-names') {
+    // @comment -- "The CI step's check, the same as the pre-PR hook's (rulesToName, unnamedRules): each enforced rule of a binding record (as approved on origin/<BASE_REF>) whose paths cover a file this PR changes since BASE_SHA must be named in PR_BODY with a short line. The body arrives through the environment, never a command line. Exits 1 with one ::error:: per missing rule, 0 otherwise; a records library or git it cannot read passes with a note."
+    const root = git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() || process.cwd();
+    const baseSha = String(process.env.BASE_SHA ?? '');
+    const baseRef = process.env.BASE_REF ? `origin/${process.env.BASE_REF}` : null;
+    const diff = /^[0-9a-f]{7,64}$/.test(baseSha) ? git(root, ['diff', '--name-only', `${baseSha}...HEAD`]) : null;
+    if (diff === null) {
+      process.stdout.write('records rule-names: no base commit to compare with; rules were not checked\n');
+      process.exit(0);
+    }
+    let check;
+    try {
+      check = checkRecords(treeReader(root), { root, approval: approvalContext(root, baseRef) });
+    } catch (e) {
+      process.stdout.write(`records rule-names: the records could not be read (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}); rules were not checked\n`);
+      process.exit(0);
+    }
+    const list = rulesToName(check.adopted, diff.split('\n').map((l) => l.trim()).filter(Boolean));
+    const missing = unnamedRules(process.env.PR_BODY ?? '', list);
+    if (!list.length) process.stdout.write('records rule-names: this PR changes no code an enforced record rule covers\n');
+    else if (!missing.length) process.stdout.write(`records rule-names: the PR body names each of the ${list.length} enforced rule(s) covering the code it changes\n`);
+    else {
+      process.stdout.write(`::error::This PR changes code that enforced security decision rules cover. Name each in the PR body with a short line (${RULE_LINE_FORMAT}):\n${missing.map(ruleListLine).join('\n')}\n`);
+      process.exit(1);
+    }
+    process.exit(0);
+  }
   if (cmd !== 'verify-github') {
-    process.stderr.write('usage: node .bravos/hooks/lib/records.mjs verify-github\n');
+    process.stderr.write('usage: node .bravos/hooks/lib/records.mjs verify-github | rule-names\n');
     process.exit(2);
   }
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() || process.cwd();

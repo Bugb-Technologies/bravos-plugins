@@ -34,15 +34,20 @@ export function readSetup(root, i = {}, harness = 'other') {
       // Done when a named person confirmed the intent, or declined. A draft nobody confirmed is not done: annotation
       // goes on against the draft meanwhile, and this item keeps asking a person to confirm it. Callers that do not
       // pass the gate (older ones) keep the earlier reading: any intent at all.
-      on: i.gate && typeof i.gate.open === 'boolean' ? i.gate.open : !!(i.intent?.status && i.intent.status !== 'none'),
-      label: i.intent?.status === 'draft' ? 'confirm what the app intends' : 'record what the app intends',
+      // SDR-0, the application's own record, replaces the intake: once approved it counts, like a confirmed intent.
+      on: (i.records?.appState === 'adopted') || (i.gate && typeof i.gate.open === 'boolean' ? i.gate.open : !!(i.intent?.status && i.intent.status !== 'none')),
+      label: i.intent?.status === 'draft' ? 'confirm what the app intends' : i.records?.appState ? 'approve the application\'s record (SDR-0)' : 'record what the app intends',
       // A draft with its questions on disk is the person's to review on the intake page; drafting again would not
-      // confirm anything. With no draft questions (an older draft), the context skill writes them first.
-      cta: reviewable ? 'bravos review intent' : skill('bravos-context', harness),
+      // confirm anything. With no intent at all, SDR-0 is the start (bravos records new --app); the intake only on request.
+      cta: reviewable ? 'bravos review intent' : i.intent?.status === 'draft' ? skill('bravos-context', harness) : i.records?.appState ? 'bravos records show SDR-0' : 'bravos records new --app',
       unlocks: 'severities judged against what the software is meant to do and which attackers are in scope',
       how: reviewable
         ? `the agent drafted it; confirm or correct the drafted answers on the intake page: bravos review intent (a few minutes; the agent never confirms for you)`
-        : `ask "learn what this app intends" (${skill('bravos-context', harness)})`,
+        : i.intent?.status === 'draft'
+          ? `ask "learn what this app intends" (${skill('bravos-context', harness)})`
+          : i.records?.appState
+            ? `SDR-0 is written (${i.records.appState}); its owner fills it in and approves it through a pull request (${skill('bravos-records', harness)})`
+            : `bravos records new --app writes SDR-0, the application's own record, blank for the team to fill in (${skill('bravos-records', harness)}); ask "write the application's record"`,
     },
     {
       id: 'coverage',
