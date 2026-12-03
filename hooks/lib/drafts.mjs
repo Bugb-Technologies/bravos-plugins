@@ -41,6 +41,7 @@ export function nextDraftId(root, records = allRecords(root)) {
   const refs = [...[...draftRefs(root).values()].flat()];
   const ctx = approvalContext(root);
   if (ctx?.ref) refs.push(ctx.ref);
+  // SDR-0 is the application's own record (bravos records new --app), never a module draft: these patterns leave it out on purpose, and it cannot raise the next module id anyway.
   for (const ref of refs) {
     for (const name of (git(root, ['ls-tree', '--name-only', `${ref}:.guardlink/records`]) ?? '').split('\n')) {
       const m = /^(SDR-[1-9][0-9]{0,3})[-.]/.exec(name.trim());

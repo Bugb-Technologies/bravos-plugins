@@ -1,6 +1,6 @@
 // @comment -- "The module ledger (records round two): .guardlink/records/README.md lists the application's modules, the code each covers, whether it makes security decisions (and so needs a security decision record), its owner and its record's status. A coding agent proposes the modules from the team's stored documents, the threat model and the folder layout (and, on the Team plan, the code graph it asks itself); a person reviews them in a pull request. Bravos writes only the Owner (from CODEOWNERS) and Record columns. Nothing here is enforced: the ledger feeds the briefing and the no-record nudge and never holds a pull request. Reads the repository and git only; never throws to a hook."
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { globMatch, oneLine, treeReader, validGlob } from './principles.mjs';
 import { allRecords, appWide, approvalContext, onDefault, ownersFor, readCodeowners, RECORDS_DIR } from './records.mjs';
@@ -179,7 +179,47 @@ const SKIP_TOP = /^(\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|plugin\
 const DOMAINS = /^(auth|authn|authz|login|signin|signup|sign-up|session|account|user|member|team|org|organisation|organization|tenant|role|permission|access|admin|billing|payment|invoice|checkout|subscription|plan|integration|webhook|oauth|sso|saml|token|api-key|apikey|key|secret|credential|upload|file|export|import|share|sharing|invite|invitation|setting|profile|notification|email|audit)$/;
 // Code that decides access or reaches outside, seen in a module's files.
 const DECIDES = /\b(req\.user|currentUser|getServerSession|getSession|session\.user|isAdmin|hasRole|hasPermission|can\(|authorize|requireAuth|requireRole|permissions?\b|role\s*[!=]==|roles?\.includes|tenantId|orgId|organizationId|ownerId|jwt|bearer|apiKey|api_key|webhook|signature|fetch\(|axios|https?:\/\/|stripe|razorpay|S3Client|presign|password|bcrypt|encrypt|decrypt|public\s*:\s*true|isPublic|visibility)\b/i;
-const CLAIMS = /@(?:exposes|mitigates|handles|flows|boundary|validates)\s+([\w.:#-]+)/g;
+// @comment -- "The assets a file's security claims name, read only from real annotation lines: a line that starts with a comment marker (or nothing, in a .gal sidecar) and then the verb, in each verb's own shape (@exposes A to #t, @mitigates A against #t, @handles <class> on A, @flows A -> B, @boundary between A and B, @validates #c for A). Prose that merely contains '@exposes from' or '@handles pii' reads as nothing, so words like from, against, was or pii never become assets."
+const LINE_START = String.raw`^[ \t]*(?:(?:\/\/+|#+|\*+|\/\*+|--|;+|<!--|%|')[ \t]*)?`;
+const ASSET = String.raw`(#?[A-Za-z_][\w.-]*)`;
+const CLAIM_SHAPES = [
+  new RegExp(`${LINE_START}@exposes[ \\t]+${ASSET}[ \\t]+to[ \\t]+#`, 'gm'),
+  new RegExp(`${LINE_START}@mitigates[ \\t]+${ASSET}[ \\t]+against[ \\t]+#`, 'gm'),
+  new RegExp(`${LINE_START}@handles[ \\t]+[\\w-]+[ \\t]+on[ \\t]+${ASSET}`, 'gm'),
+  new RegExp(`${LINE_START}@flows[ \\t]+${ASSET}[ \\t]*->`, 'gm'),
+  new RegExp(`${LINE_START}@boundary[ \\t]+between[ \\t]+${ASSET}[ \\t]+and[ \\t]`, 'gm'),
+  new RegExp(`${LINE_START}@validates[ \\t]+#[\\w.-]+[ \\t]+for[ \\t]+${ASSET}`, 'gm'),
+];
+export function claimAssets(text) {
+  const out = [];
+  for (const re of CLAIM_SHAPES) for (const m of String(text).matchAll(re)) out.push(m[1]);
+  return out;
+}
+// @comment -- "Generated code is no module: protobuf and gRPC output (*.pb.go, *_pb2.py, *_pb2_grpc.py, *.pb.ts), anything named *.gen.* or *_gen.go, and any file whose first lines carry Go's 'Code generated … DO NOT EDIT' marker (or the same words in another generator's header). A generated client names tokens and URLs on every line, and counting it buried the real modules."
+const GENERATED_NAME = /(?:\.pb\.(?:go|ts|js|cc|h|swift|rs)|_pb2(?:_grpc)?\.pyi?|\.pb\.gw\.go|_grpc\.pb\.go|\.gen\.[\w]+|_gen\.go|_generated\.[\w]+|\.generated\.[\w]+)$/i;
+const GENERATED_HEAD = /(?:^|\n)\s*(?:\/\/|#|\/\*|\*|--)?\s*(?:Code generated\b.*\bDO NOT EDIT|@generated\b|This file was (?:automatically )?generated\b.*\bdo not edit|AUTO-GENERATED FILE\b.*\bDO NOT EDIT)/i;
+function readHead(root, rel, bytes = 2048) {
+  let fd;
+  try {
+    fd = openSync(join(root, rel), 'r');
+    const buf = Buffer.alloc(bytes);
+    const n = readSync(fd, buf, 0, bytes, 0);
+    return buf.subarray(0, n).toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* closed */ }
+  }
+}
+export const generatedFile = (rel, head = '') => GENERATED_NAME.test(rel) || GENERATED_HEAD.test(head);
+// Folders whose every child is a feature, even a child named like a container (service/frontend, apps/web, packages/api).
+const HOLDERS = new Set(['services', 'service', 'apps', 'packages', 'modules', 'features', 'domains']);
+// Shared roots at the top of a repository that hold packages of their own (common/authorization, shared/billing): their children count.
+const SHARED_ROOTS = new Set(['common', 'shared', 'core', 'platform']);
+// @comment -- "Documents and API specs are not code that decides anything: a README or an OpenAPI file names jwt, bearer and https:// as a matter of course. They are left out of the module list and of the 'checks access or reach outside' count; an OpenAPI or Swagger file is read only for its route paths, and named as evidence for the module those routes belong to."
+const DOC_FILE = /\.(md|markdown|txt|rst|adoc)$/i;
+const SPEC_FILE = /(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$/i;
+const SPEC_ROUTE = /^\s{0,8}["']?(\/[A-Za-z0-9_{}\-./]+)["']?\s*:/gm;
 
 function readSmall(root, rel) {
   try {
@@ -224,12 +264,31 @@ export function proposeModules(root, opts = {}) {
     if (!entriesOf.has(f)) entriesOf.set(f, []);
     entriesOf.get(f).push({ name: oneLine(e.entry_name ?? e.handler_text ?? '', 80), access: typeof e.access_level === 'string' ? e.access_level : null });
   }
+  const graph = entriesOf.size > 0;
   const read = opts.read ?? ((rel) => readSmall(root, rel));
+  // The features each API spec describes: the first path segment of its routes (past api and version segments).
+  const described = new Map();
+  for (const spec of files.filter((f) => SPEC_FILE.test(f)).slice(0, 10)) {
+    for (const m of read(spec).matchAll(SPEC_ROUTE)) {
+      const seg = m[1].split('/').filter((x) => x && !/^(api|v\d+|\{.*\})$/i.test(x))[0];
+      const key = seg ? keyOf(seg) : '';
+      if (key && !described.has(key)) described.set(key, spec);
+    }
+  }
+  const head = opts.head ?? ((rel) => readHead(root, rel));
   const features = new Map();
+  let generated = 0;
   for (const f of files) {
+    if (DOC_FILE.test(f) || SPEC_FILE.test(f)) continue;
+    if (generatedFile(f, head(f))) { generated++; continue; }
     const parts = f.split('/');
     let i = 0;
-    while (i < parts.length - 1 && (CONTAINERS.has(parts[i].toLowerCase()) || /^\(.*\)$|^\[.*\]$|^@/.test(parts[i]))) i++;
+    // Past the containers (src, app, api …); the child of a holder (service/, apps/ …) is the feature whatever its name, and a shared root's children count.
+    while (i < parts.length - 1 && (CONTAINERS.has(parts[i].toLowerCase()) || /^\(.*\)$|^\[.*\]$|^@/.test(parts[i]))) {
+      if (HOLDERS.has(parts[i].toLowerCase()) && i + 1 < parts.length - 1) { i++; break; }
+      i++;
+    }
+    if (i < parts.length - 1 && SHARED_ROOTS.has(parts[i].toLowerCase()) && i + 1 < parts.length - 1) i++;
     if (i >= parts.length - 1) continue;
     const seg = parts[i];
     if (SHARED.has(seg.toLowerCase()) || seg.startsWith('.') || seg.startsWith('_')) continue;
@@ -253,15 +312,17 @@ export function proposeModules(root, opts = {}) {
     for (const f of ft.files.slice(0, 400)) {
       const text = read(f);
       const side = read(`.guardlink/annotations/${f}.gal`);
-      for (const m of `${text}\n${side}`.matchAll(CLAIMS)) if (!m[1].startsWith('#')) assets.set(m[1], (assets.get(m[1]) ?? 0) + 1);
+      for (const a of claimAssets(`${text}\n${side}`)) assets.set(a, (assets.get(a) ?? 0) + 1);
       if (DECIDES.test(text)) decides++;
     }
     const domain = DOMAINS.test(ft.key);
     const entries = ft.files.flatMap((f) => entriesOf.get(f) ?? []);
     const open = entries.filter((x) => x.access === 'public').length;
+    const levels = [...new Set(entries.map((x) => x.access).filter((x) => x && x !== 'public'))].sort().slice(0, 3);
+    // With the code graph, its routes and access levels decide: words in the code that look like access checks are only a hint where the graph finds no entry point.
     const why = [
-      entries.length ? `answers ${entries.length} entry point${entries.length === 1 ? '' : 's'}${open ? ` (${open} public)` : ''} in the code graph` : '',
-      decides ? `${decides} file${decides === 1 ? ' checks' : 's check'} access or reach outside` : '',
+      entries.length ? `answers ${entries.length} entry point${entries.length === 1 ? '' : 's'}${open ? ` (${open} public)` : ''}${levels.length ? ` behind ${levels.join(', ')}` : ''} in the code graph` : '',
+      decides && !graph ? `${decides} file${decides === 1 ? ' checks' : 's check'} access or reach outside` : '',
       assets.size ? `security claims about ${[...assets.keys()].slice(0, 3).join(', ')}` : '',
       domain ? `the name is a security domain (${ft.key})` : '',
     ].filter(Boolean);
@@ -269,13 +330,15 @@ export function proposeModules(root, opts = {}) {
       ...docs.slice(0, 3).map((d) => `${d.id} § ${d.heading}`),
       ...[...assets.entries()].slice(0, 3).map(([a, n]) => `asset ${a} (${n} claim${n === 1 ? '' : 's'})`),
       ...(entries.length ? [`entry points: ${[...new Set(entries.map((x) => x.name).filter(Boolean))].sort().slice(0, 3).join(', ')}${entries.length > 3 ? ` and ${entries.length - 3} more` : ''}`] : []),
+      ...(described.has(ft.key) ? [`routes described in ${described.get(ft.key)}`] : []),
       `${ft.files.length} file${ft.files.length === 1 ? '' : 's'} in ${[...ft.dirs].length} place${ft.dirs.size === 1 ? '' : 's'}`,
     ];
-    modules.push({ name: ft.name, key: ft.key, paths: [...ft.dirs].sort(), needs: why.length ? 'yes' : 'optional', why: why.length ? why.join('; ') : 'no access checks, outside calls or security claims seen', owner: '', record: '', evidence: evidence.join('; '), files: ft.files.length });
+    if (decides && graph && !entries.length) evidence.push(`${decides} file${decides === 1 ? ' mentions' : 's mention'} access checks or outside calls, but the code graph finds no entry point here`);
+    modules.push({ name: ft.name, key: ft.key, paths: [...ft.dirs].sort(), needs: why.length ? 'yes' : 'optional', why: why.length ? why.join('; ') : graph ? 'the code graph finds no entry point here, and no security claims or security-domain name' : 'no access checks, outside calls or security claims seen', owner: '', record: '', evidence: evidence.join('; '), files: ft.files.length });
   }
   const documentedOnly = sections.filter((s) => !used.has(`${s.id}|${s.heading}`) && s.key && !/^(overview|introduction|summary|goals?|non-goals?|background|scope|requirements?|appendix|glossary|open-questions?|risks?|timeline|faq|context|problem|solution|users?|personas?|metrics?|success-metrics?|out-of-scope)$/.test(s.key));
   modules.sort((a, b) => (a.needs === b.needs ? 0 : a.needs === 'yes' ? -1 : 1));
-  return { modules, documentedOnly: documentedOnly.slice(0, 20), files: files.length };
+  return { modules, documentedOnly: documentedOnly.slice(0, 20), files: files.length, generated, basis: graph ? 'graph' : 'folders' };
 }
 
 // @comment -- "Adds proposed modules to the ledger without touching the team's rows: a module whose name or code is already listed is left as the team wrote it. Writes a new ledger when there is none. Returns the text and the modules it added."
