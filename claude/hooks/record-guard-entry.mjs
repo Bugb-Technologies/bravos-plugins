@@ -1,8 +1,9 @@
-// @comment -- "Claude plugin's directory-compliant record guard entrypoint. Resolve CLAUDE_PROJECT_DIR or cwd to the checkout root (including worktrees); only a .guardlink/records directory enables it. Delegate decisions to bravos hook record-guard and its existing shared library, never duplicate the guard. A missing CLI or any launch failure is a silent no-op. Stdin is inherited byte for byte; the child has a 10-second timeout and fixed arguments without a shell."
+// @comment -- "Claude plugin's directory-compliant record guard entrypoint. Resolve CLAUDE_PROJECT_DIR or cwd to the checkout root (including worktrees); only a .guardlink/records directory enables it. Delegate decisions to bravos hook record-guard and its existing shared library, never duplicate the guard. A missing CLI or any launch failure is a silent no-op. Stdin is passed on byte for byte (read first, for the shell fast path); the child has a 10-second timeout and fixed arguments without a shell."
 // @flows #records -> #hook-launcher via stdin -- "The original Claude payload goes unchanged to the installed record guard, with fixed argv and no shell interpolation"
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { useBravosTools } from './lib/bravos-tools.mjs';
 
 // Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
@@ -20,11 +21,29 @@ try {
     root = parent;
   }
   if (statSync(join(root, '.guardlink', 'records')).isDirectory()) {
+    let raw = '';
+    try {
+      raw = readFileSync(0, 'utf8');
+    } catch {
+      raw = '';
+    }
+    // @comment -- "The shell fast path, as the repository's own registration has it in the shell: a Bash call goes to bravos only when it mentions entitle or names a path an adopted record covers (the literals in <git dir>/bravos/record-paths), or when no literals are written yet. Everything else leaves here without starting bravos."
+    if (/"tool_name"\s*:\s*"Bash"/.test(raw) && !/entitle/.test(raw)) {
+      const gd = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+      let lits = null;
+      try {
+        lits = readFileSync(join(resolve(root, String(gd.stdout || '').trim() || '.git'), 'bravos', 'record-paths'), 'utf8').split('\n').slice(0, -1);
+      } catch {
+        lits = null;
+      }
+      if (lits && !lits.some((l) => raw.includes(l))) process.exit(0);
+    }
     // spawnSync's PATH lookup is the availability check: ENOENT produces no output.
     const result = spawnSync('bravos', ['hook', 'record-guard', '--harness', 'claude', '--plugin'], {
       cwd: root,
       timeout: 10000,
-      stdio: ['inherit', 'pipe', 'ignore'],
+      input: raw,
+      stdio: ['pipe', 'pipe', 'ignore'],
     });
     if (!result.error && result.status === 0 && result.stdout) process.stdout.write(result.stdout);
   }

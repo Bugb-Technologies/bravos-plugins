@@ -140,10 +140,11 @@ export function recordBrief(r) {
 }
 
 // @comment -- "The decision before one edit. The files it would touch (a sidecar counts as its source file) that an adopted record covers and this session has not yet been shown: refuse once, naming each record in full, and mark the files shown so the next attempt goes through. No adopted record, no session id, nothing covered or everything already shown: allow. Returns the refusal text (or null) and the state to keep."
-export function guardDecision({ root, toolInput, state, records }) {
+// files: the files a shell command obviously writes (shell-writes.mjs), in place of reading an edit tool's input; via 'shell' words the refusal for a command.
+export function guardDecision({ root, toolInput, state, records, files: given = null, via = 'edit' }) {
   const adopted = records ?? adoptedRecords(root);
   if (!adopted.length) return { refuse: null, state };
-  const files = touchedFiles(root, realInput(toolInput)).map(logicalFile);
+  const files = (given ?? touchedFiles(root, realInput(toolInput))).map(logicalFile);
   const first = new Map();
   for (const f of files) {
     if (state.read[f]) continue;
@@ -159,11 +160,11 @@ export function guardDecision({ root, toolInput, state, records }) {
   for (const { files: fs } of first.values()) for (const f of fs) read[f] = now;
   const shown = [...first.values()];
   const refuse = [
-    `Bravos stopped this edit once: ${[...new Set(shown.flatMap((x) => x.files))].join(', ')} ${shown.length === 1 ? 'is' : 'are'} covered by an adopted security decision record, the team's standard for this code. Read it before you change anything here:`,
+    `Bravos stopped this ${via === 'shell' ? 'shell command' : 'edit'} once: ${via === 'shell' ? 'it writes ' : ''}${[...new Set(shown.flatMap((x) => x.files))].join(', ')}${via === 'shell' ? ',' : ''} ${via === 'shell' ? (shown.length === 1 ? 'which is' : 'which are') : (shown.length === 1 ? 'is' : 'are')} covered by an adopted security decision record, the team's standard for this code. Read it before you change anything here:`,
     '',
     ...shown.map((x) => recordBrief(x.record)).join('\n\n').split('\n'),
     '',
-    'Then make the edit again; it will go through. Follow the rules, and treat what is listed as not a bug as intended. If the change you were asked for goes against a rule, do not make it: tell the person which rule, how it was approved, and ask whether they want the decision changed. A changed record binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal); you cannot approve or adopt it.',
+    `Then ${via === 'shell' ? 'run the command again (or make the change with your edit tool)' : 'make the edit again'}; it will go through. Follow the rules, and treat what is listed as not a bug as intended. If the change you were asked for goes against a rule, do not make it: tell the person which rule, how it was approved, and ask whether they want the decision changed. A changed record binds once its pull request is approved and merges (or, the fallback, a person adopts it with bravos records adopt <id> at their own terminal); you cannot approve or adopt it.`,
   ].join('\n');
   return { refuse, state: { ...state, read } };
 }
@@ -175,7 +176,7 @@ export function guardDecision({ root, toolInput, state, records }) {
 export const RULE_CHECK_ASK = "Check this change keeps each rule. If it can't, undo the part that breaks it, or stop and tell the person which rule and why.";
 
 // @comment -- "After an edit, the enforced rules that bind each edited file (the records as they bind: the approved version where this branch changes one), one line each with the rule's id and words, and a count of the guidance rules; once per file per turn (state.rules holds the turn each file was last handed over in), and nothing for a file no enforced rule covers. Bravos's own files (.guardlink/: records, their sidecars, the model) hand over nothing. Rule text was scanned for secrets by the records check and is cut to one line."
-export function ruleHandover({ files, records, state, turn }) {
+export function ruleHandover({ files, records, state, turn, via = 'edit' }) {
   const rules = { ...(state?.rules ?? {}) };
   const byRecord = new Map();
   for (const f of files ?? []) {
@@ -189,7 +190,8 @@ export function ruleHandover({ files, records, state, turn }) {
     }
   }
   if (!byRecord.size) return { text: '', state: { ...state, rules } };
-  const lines = ['Security decision rules for what you just edited:'];
+  // A change made through the shell was not refused before it ran, so the agent is told to check it now.
+  const lines = [via === 'shell' ? 'Security decision rules for what the shell command just changed (it was made through the shell, so nothing stopped it first; check it now):' : 'Security decision rules for what you just edited:'];
   for (const { record: r, files: fs } of byRecord.values()) {
     const enforced = r.rules.filter((x) => x.kind === 'enforced');
     const guidance = r.rules.length - enforced.length;
