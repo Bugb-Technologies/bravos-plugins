@@ -84,14 +84,14 @@ function definitionsText(root) {
     .join('\n');
 }
 
-// @comment -- "Each threat the definitions give a record reference (record:SDR-n), mapped to that record's rule: the rule its description starts with ('SDR-3 R1: …'), or, when the description names none and the record has exactly one enforced rule, that rule. A threat that names no rule of a record with several is left out."
+// @comment -- "Each threat the definitions give a record reference (record:SDR-n, SDR-0 included), mapped to that record's rules by records.mjs ruleOfThreat, the matcher bravos rules and the pre-PR gate use: the rules its description starts with ('SDR-3 R1: …', a range 'SDR-0 R1-R3: …' or a list 'SDR-0 R4, R5: …'), or, when the description names none and the record has exactly one enforced rule, that rule. A threat that names no rule of a record with several is left out."
 export function ruleThreats(root, records) {
   const out = new Map();
   for (const line of definitionsText(root).split('\n')) {
     if (!/@threat\b/.test(line)) continue;
     const id = /\(#([\w.-]+)\)/.exec(line)?.[1];
     if (!id) continue;
-    const refs = [...line.matchAll(/\brecord:(SDR-[1-9][0-9]{0,3})\b/gi)].map((m) => `record:${m[1]}`);
+    const refs = [...line.matchAll(/\brecord:(SDR-(?:0|[1-9][0-9]{0,3}))\b/gi)].map((m) => `record:${m[1]}`);
     const description = /--\s*"((?:[^"\\]|\\.)*)"/.exec(line)?.[1] ?? '';
     const hit = ruleOfThreat({ refs, description }, records);
     if (hit) out.set(id, hit);
@@ -307,7 +307,7 @@ export const recordCardKey = (c) => `record|${c.kind}|${c.record.id}|${c.rule.id
 // @comment -- "A record card for the developer's terminal: which rule, of which record and who adopted it, where, and what to do. Text from annotations and records is already cleaned to one line by the records library."
 export function renderRecordCard(c) {
   const where = `${c.file}${c.line ? `:${c.line}` : ''}`;
-  const head = c.kind === 'break' ? `${c.record.id} ${c.rule.id} broken in ${where}` : `${c.record.id} ${c.rule.id}: its check was removed from ${where}`;
+  const head = c.kind === 'break' ? `${c.record.id} ${c.rule.id} looks broken in ${where}` : `${c.record.id} ${c.rule.id}: its check was removed from ${where}`;
   return [
     `┌ ${head}`,
     `│ "${c.rule.text}"`,
@@ -316,10 +316,10 @@ export function renderRecordCard(c) {
   ].join('\n');
 }
 
-// @comment -- "What the agent is told about record cards: say it now, in plain words, before going on; a change the person still insists on stays recorded as an open exposure with @audit, never accepted, and bravos rules shows the rule as unguarded until the code or the record changes."
+// @comment -- "What the agent is told about record cards: say it now, in plain words, before going on; a change the person still insists on stays recorded as an open exposure with @audit, never accepted, and bravos rules shows the rule as breaks (from code) until the code or the record changes."
 export function recordAgentLine(cards) {
-  const said = cards.map((c) => `${c.record.id} ${c.rule.id} ("${c.rule.text}") ${c.kind === 'break' ? `is broken in ${c.file}` : `lost its check in ${c.file}`}`).join('; ');
-  return `This edit goes against an adopted security decision record: ${said}. Tell the person now, in plain words, which rule and how it was approved, and ask whether they want the decision changed (edit the record in a pull request a code owner reviews, or a person adopts the new text with bravos records adopt <id> at their own terminal) before you go on. If they insist on the change, keep it recorded as an open @exposes of the rule's threat with @audit (never @accepts); bravos rules shows the rule as unguarded until the code or the record changes.`;
+  const said = cards.map((c) => `${c.record.id} ${c.rule.id} ("${c.rule.text}") ${c.kind === 'break' ? `looks broken in ${c.file}` : `lost its check in ${c.file}`}`).join('; ');
+  return `This edit goes against an adopted security decision record: ${said}. Tell the person now, in plain words, which rule and how it was approved, and ask whether they want the decision changed (edit the record in a pull request a code owner reviews, or a person adopts the new text with bravos records adopt <id> at their own terminal) before you go on. If they insist on the change, keep it recorded as an open @exposes of the rule's threat with @audit (never @accepts); bravos rules shows the rule as looks broken there until the code or the record changes, and the pre-PR gate holds a branch that changes that place until it is fixed or a person approves an exception for it.`;
 }
 
 const RELEVANT = /@(?:exposes|mitigates|handles|flows|boundary|assumes|validates)\b/;

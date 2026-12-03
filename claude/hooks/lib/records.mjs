@@ -364,11 +364,15 @@ export function approvalContext(root, base = null) {
 /** A file as the default branch holds it, or null when it is not there. */
 export const onDefault = (ctx, file) => (ctx ? git(ctx.root, ['show', `${ctx.ref}:${file}`]) : null);
 
-// @comment -- "Why records cannot be compared with an approved version here, in one line, or null when they can: not a git repository, no origin default branch (origin/HEAD unset), or one this clone cannot read. Then a branch's edit to a record is judged by typed-name adoptions only, as before."
+// @comment -- "Why records cannot be compared with an approved version here, in one line, or null when they can: not a git repository, no remote at all (approval is by typed name only; a GitHub remote enables code-owner approval), no origin default branch (origin/HEAD unset), or one this clone cannot read. Then a branch's edit to a record is judged by typed-name adoptions only, as before."
 export function approvalUnavailable(root) {
   if (git(root, ['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true') return 'records are not compared with an approved version here: this is not a git repository, so only typed-name adoptions bind';
   const ref = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])?.trim().replace(/^refs\/remotes\//, '');
-  if (!ref) return 'records are not compared with an approved version here: this clone has no default branch (origin/HEAD is not set; git remote set-head origin --auto sets it), so a branch\'s edit to a record is judged by typed-name adoptions only';
+  if (!ref) {
+    // With no remote at all there is no default branch to set: say what approval means here, and what would change it.
+    if (!(git(root, ['remote']) ?? '').trim()) return 'records are approved here by typed name only (bravos records adopt): this repository has no remote, so there is no default branch and no code owner\'s review to approve them; adding a GitHub remote enables code-owner approval through pull requests';
+    return 'records are not compared with an approved version here: this clone has no default branch (origin/HEAD is not set; git remote set-head origin --auto sets it), so a branch\'s edit to a record is judged by typed-name adoptions only';
+  }
   if (!git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) return `records are not compared with an approved version here: origin/HEAD names ${ref}, which this clone cannot read (git fetch origin), so a branch's edit to a record is judged by typed-name adoptions only`;
   return null;
 }
@@ -425,17 +429,43 @@ export const recordsForFile = (records, file) => records.filter((r) => r.paths.s
 // Which rule a threat stands for
 // ---------------------------------------------------------------------------------------------
 
-// @comment -- "The record rule a threat stands for: the threat carries the reference record:SDR-n of a record given here, and its description starts with that rule ('SDR-3 R1: …'); a threat that names no rule stands for the record's only enforced rule when it has exactly one. The gate reads this from GuardLink's model, the edit hooks from the definitions file; both decide the same way."
+// @comment -- "The one matcher for which rules of a record a threat stands for, shared by bravos rules, records annotate, the after-edit card, the pre-PR gate and the dashboard (through bravos rules): the threat carries the reference record:SDR-n (SDR-0, the application's own record, included) and its description starts with the rules it stands for: one ('SDR-3 R1: …'), a range ('SDR-0 R1-R3: …', R1–R3, R1 to R3) or a list ('SDR-0 R4, R5, R16: …', R4 and R5); a threat that names no rule stands for the record's only enforced rule when it has exactly one."
+
+const SDR_PART = 'SDR-(?:0|[1-9][0-9]{0,3})';
+const RULE_PART = 'R[1-9][0-9]{0,2}';
+const SAID = new RegExp(`^\\s*(${SDR_PART})\\s+(${RULE_PART}(?:\\s*(?:[-\u2013\u2014]|\\bto\\b|,|\\band\\b|&)\\s*R?[1-9][0-9]{0,2})*)(?![0-9A-Za-z])`, 'i');
+export function rulesSaid(description) {
+  const m = SAID.exec(String(description ?? ''));
+  if (!m) return null;
+  const ids = [];
+  for (const part of m[2].toUpperCase().split(/\s*(?:,|\bAND\b|&)\s*/)) {
+    const range = /^R?(\d+)\s*(?:[-\u2013\u2014]|TO)\s*R?(\d+)$/.exec(part.trim());
+    if (range) {
+      const a = Number(range[1]), b = Number(range[2]);
+      if (b >= a && b - a <= 100) for (let i = a; i <= b; i++) ids.push(`R${i}`);
+      continue;
+    }
+    const one = /^R?(\d+)$/.exec(part.trim());
+    if (one) ids.push(`R${Number(one[1])}`);
+  }
+  return ids.length ? { record: m[1].toUpperCase(), rules: [...new Set(ids)] } : null;
+}
+
+// The record and the rules a threat stands for: { record, rule, rules }, where rules are all of them in the record's order and rule is the first enforced one (else the first); null when it stands for none.
 export function ruleOfThreat(threat, records) {
   const refs = (Array.isArray(threat?.refs) ? threat.refs : []).map(String);
-  const ref = refs.map((r) => /^record:(SDR-[1-9][0-9]{0,3})$/i.exec(r)?.[1]?.toUpperCase()).find(Boolean);
+  const ref = refs.map((r) => new RegExp(`^record:(${SDR_PART})$`, 'i').exec(r)?.[1]?.toUpperCase()).find((id) => id && records.some((r) => r.id === id));
   const record = ref ? records.find((r) => r.id === ref) : null;
   if (!record) return null;
-  const said = /^\s*(SDR-[1-9][0-9]{0,3})\s+(R[1-9][0-9]?)\b/i.exec(String(threat.description ?? ''));
+  const said = rulesSaid(threat.description);
   const enforced = record.rules.filter((x) => x.kind === 'enforced');
-  const rule = said && said[1].toUpperCase() === ref ? record.rules.find((x) => x.id === said[2].toUpperCase()) : enforced.length === 1 ? enforced[0] : null;
-  return rule ? { record, rule } : null;
+  const rules = said && said.record === ref ? record.rules.filter((x) => said.rules.includes(x.id)) : enforced.length === 1 ? [enforced[0]] : [];
+  if (!rules.length) return null;
+  return { record, rule: rules.find((x) => x.kind === 'enforced') ?? rules[0], rules };
 }
+
+// "SDR-0 R1, R2, R3": the rule ids a break row or a hit names.
+export const ruleIds = (x) => `${x.record.id} ${(Array.isArray(x.rules) && x.rules.length ? x.rules.filter((r) => r.kind === 'enforced').concat(x.rules.filter((r) => r.kind !== 'enforced')) : [x.rule]).map((r) => r.id).filter((v, i, a) => a.indexOf(v) === i).join(', ')}`;
 
 // ---------------------------------------------------------------------------------------------
 // Exceptions a person approved
