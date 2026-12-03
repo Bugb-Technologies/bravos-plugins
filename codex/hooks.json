@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=\"$(git rev-parse --show-toplevel 2>/dev/null)\"; if [ -n \"$r\" ] && [ -d \"$r/.guardlink/records\" ] && command -v bravos >/dev/null 2>&1; then bravos hook record-guard --harness codex --plugin; fi",
+            "command": "r=\"$(git rev-parse --show-toplevel 2>/dev/null)\"; if [ -n \"$r\" ] && [ -d \"$r/.guardlink/records\" ] && command -v bravos >/dev/null 2>&1; then p=\"$(cat)\"; case \"$p\" in *'\"Bash\"'*) case \"$p\" in *entitle*) ;; *) f=\"$(git rev-parse --git-common-dir 2>/dev/null)/bravos/record-paths\"; if [ -f \"$f\" ] && ! printf '%s' \"$p\" | grep -qF -f \"$f\"; then exit 0; fi;; esac;; esac; printf '%s' \"$p\" | bravos hook record-guard --harness codex --plugin; fi",
             "timeout": 10
           }
         ]

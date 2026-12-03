@@ -103,6 +103,10 @@ export function repoRunsOwn(root, harness) {
   }
 }
 
+// @comment -- "Whether a tool is the agent's shell, by the name each agent gives it: Claude Code and Codex Bash (Codex also shell, exec_command, local_shell), Cursor Shell, Antigravity run_command, opencode and omp bash."
+const SHELL_TOOL = /^(?:Bash|bash|shell|Shell|run_command|exec_command|local_shell|run_terminal_cmd)$/;
+export const isShellTool = (name) => typeof name === 'string' && SHELL_TOOL.test(name);
+
 // The fields a shell tool carries its command in, across the agents: Claude Code, Codex, Cursor's Shell, omp's and opencode's bash (command), Antigravity's run_command (CommandLine), and an argv array joined.
 const COMMAND_KEYS = /^(?:command|cmd|commandline|command_line|script|argv|args)$/i;
 // @comment -- "The command a shell tool call is about to run, read from whichever field the agent puts it in (command, Antigravity's CommandLine, an argv array joined); null when the call carries none. Only the tool input is read."

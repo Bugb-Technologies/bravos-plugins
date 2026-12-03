@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agentLine, decideCards, notify, readSeen, renderCard, targetRecorded, writeSeen } from './lib/cards.mjs';
 import { gitCommonDir, readPrefs } from './lib/prefs.mjs';
-import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, normalize, queueNote } from './lib/agent-io.mjs';
+import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, isShellTool, normalize, queueNote, shellCommandOf } from './lib/agent-io.mjs';
+import { changedFiles, readWatch, snapshot, writeFastPath, writeWatch } from './lib/shell-writes.mjs';
 import { audience } from './lib/audience.mjs';
 import { logWatchEvent } from './lib/snapshot.mjs';
 import { adoptedPrinciples, principlesForFile } from './lib/principles.mjs';
@@ -103,7 +104,17 @@ async function main() {
       if (bound.error) ruleNote = `Bravos could not read the security decision records here (${bound.error}), so their rules were not handed over after this edit (bravos records check).`;
       const records = bound.records;
       const adopted = records.filter((r) => r.state === 'adopted');
-      const files = touchedFiles(root, realInput(payload.tool_input));
+      // @comment -- "After a shell call, the files it changed are the covered files whose content differs from the last look (taken before the call by the record guard, or after the last edit or shell call), since a command does not say what it writes. The first look in a repository only records the baseline. After an edit, the look is refreshed, so the edit is never taken for the shell's."
+      const viaShell = isShellTool(payload.tool_name) && shellCommandOf(payload.tool_input) !== null;
+      // The shell fast path's literals follow the records as they change (a record adopted, a path added).
+      writeFastPath(commonDir, adopted);
+      let files = [];
+      if (viaShell) {
+        const before = adopted.length ? readWatch(commonDir) : null;
+        const now = adopted.length ? snapshot(root, adopted) : null;
+        if (now) writeWatch(commonDir, now);
+        files = before && now ? changedFiles(before, now) : [];
+      } else files = touchedFiles(root, realInput(payload.tool_input));
       if (adopted.length && !cardsOff) {
         recordCards = ruleChanges(root, files, ruleThreats(root, adopted)).filter((c) => !seen[recordCardKey(c)]);
         for (const c of recordCards) seen[recordCardKey(c)] = new Date().toISOString();
@@ -124,13 +135,14 @@ async function main() {
       if (adopted.length) {
         const coach = session ? readCoach(commonDir, session) : null;
         const turn = coach ? `p${coach.prompts}` : `t${Math.floor(Date.now() / 900000)}`;
-        const h = ruleHandover({ files, records, state, turn: session ? turn : null });
+        const h = ruleHandover({ files, records, state, turn: session ? turn : null, via: viaShell ? 'shell' : 'edit' });
         if (h.text) {
           ruleNote = h.text;
           state = h.state;
           dirty = true;
         }
       }
+      if (!viaShell && adopted.length && files.length) writeWatch(commonDir, snapshot(root, adopted));
       // The nudge speaks only when its once-per-session mark was saved, as before; the rules are short enough to repeat.
       if (session && dirty && !writeSession(commonDir, session, state)) recordNote = '';
     } catch {
