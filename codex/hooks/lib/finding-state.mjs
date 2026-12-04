@@ -1,4 +1,5 @@
 // @comment -- "Each scanner finding's one state, the same everywhere it is counted (the dashboard, bravos sast status, the briefing): New (found, not yet tested), Testing (a replay of its threat is running now), Confirmed (a test reproduced it), Not exploitable (a test tried and was refused; the control that stopped it is named), By design (an adopted decision record makes it the product), Not reached (nothing leads to it, or a test fixture), Could not test (the newest replay of its threat ended could not test, with the reason). Built only from what is already recorded: the newest SAST run, the threat model export, GuardLink's hypothesis ledger (the caller passes it, or null), the replay lock in the git folder and the replay receipts under the Bravos home. Never writes; a fact that cannot be read leaves the finding New rather than guessing."
+import { CUT, cut } from './cut.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -64,7 +65,7 @@ export function readConfirmed(root, env = process.env) {
   const r = spawnSync('guardlink', ['parse', '.', '--no-pretty'], { cwd: root, env, encoding: 'utf8', timeout: 120000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
   try {
     const doc = JSON.parse(r.stdout);
-    return Array.isArray(doc?.confirmed) ? doc.confirmed.map((c) => ({ threat: c?.threat ?? null, asset: c?.asset ?? null, description: typeof c?.description === 'string' ? c.description.slice(0, 4000) : '', location: { file: c?.location?.file ?? null, line: c?.location?.line ?? null } })) : null;
+    return Array.isArray(doc?.confirmed) ? doc.confirmed.map((c) => ({ threat: c?.threat ?? null, asset: c?.asset ?? null, description: typeof c?.description === 'string' ? cut(c.description, CUT.text) : '', location: { file: c?.location?.file ?? null, line: c?.location?.line ?? null } })) : null;
   } catch {
     return null;
   }
@@ -104,7 +105,7 @@ export function replayFacts(root, env = process.env) {
   const keep = (r) => {
     if (typeof r?.claimKey !== 'string' || typeof r?.at !== 'string') return;
     const prev = latest.get(r.claimKey);
-    if (!prev || prev.at < r.at) latest.set(r.claimKey, { at: r.at, recorded: !!r.recorded, observed: r.observed ?? null, reason: typeof r.reason === 'string' ? r.reason.slice(0, 300) : null, kit: typeof r.kit === 'string' ? r.kit : null, grant: typeof r.grant === 'string' ? r.grant : null });
+    if (!prev || prev.at < r.at) latest.set(r.claimKey, { at: r.at, recorded: !!r.recorded, observed: r.observed ?? null, reason: typeof r.reason === 'string' ? cut(r.reason, CUT.reason) : null, kit: typeof r.kit === 'string' ? r.kit : null, grant: typeof r.grant === 'string' ? r.grant : null });
   };
   try {
     for (const run of readdirSync(evidence)) {
@@ -153,7 +154,7 @@ export function findingStates(root, { ledger = null, env = process.env, run = la
     let claim = null;
     if (t.kind === 'not-reached' || t.kind === 'fixture') {
       state = 'not-reached';
-      detail = t.kind === 'fixture' ? 'a secret in a test or fixture folder' : String(t.reason ?? 'not reached from any entry point').slice(0, 300);
+      detail = t.kind === 'fixture' ? 'a secret in a test or fixture folder' : cut(String(t.reason ?? 'not reached from any entry point'), CUT.reason);
     } else {
       reached += t.reach === 'unknown' ? 0 : 1;
       const designed = f?.finding_class === 'secret' ? null : findingByDesign(decisions, f);
