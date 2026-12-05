@@ -13,10 +13,10 @@ import { takeSnapshot } from './lib/snapshot.mjs';
 import { startCoach } from './lib/coach.mjs';
 import { checkUpdates } from './lib/update-check.mjs';
 import { gitCommonDir } from './lib/prefs.mjs';
-import { useBravosTools } from './lib/bravos-tools.mjs';
+import { preferBravosTools } from './lib/bravos-tools.mjs';
 
 // Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
-useBravosTools();
+preferBravosTools();
 
 const STDIN_WAIT_MS = 1000;
 
