@@ -52,8 +52,8 @@ export function withBravosTools(env = process.env) {
   return out;
 }
 
-// @comment -- "Puts Bravos's own tools in front for this process and everything it starts (process.env, in place). Each hook entry and each script Bravos runs as a program calls it first thing, so the bare guardlink and cxg calls throughout the hooks resolve to Bravos's copies."
-export function useBravosTools(env = process.env) {
+// @comment -- "Puts Bravos's own tools in front for this process and everything it starts (process.env, in place). Each hook entry and each script Bravos runs as a program calls it first thing, so the bare guardlink and cxg calls throughout the hooks resolve to Bravos's copies. Named prefer…, never use…: these files are linted by the repository's own ESLint, and React's rules-of-hooks fails any call to a use* function outside a component (it broke a Next.js app's CI as useBravosTools)."
+export function preferBravosTools(env = process.env) {
   const next = withBravosTools(env);
   for (const k of ['PATH', 'CXG_PYTHON', 'PLAYWRIGHT_BROWSERS_PATH']) if (next[k] !== undefined) env[k] = next[k];
   return env;
