@@ -12,7 +12,7 @@ description: "Bring up a test target the user owns and prepare it for an authori
 - bravos-prove or bravos-recheck needs a running target and none is up.
 - The user asks to start the app for testing, seed test users, roles or orgs, or capture a login session.
 - A run was refused at pre-flight (cxg exit 4) or stopped on a dead session (exit 5).
-- cxg looks missing: Before you say cxg is missing, check where it is: the briefing's `cxg:` line or `bravos doctor` names it when it is installed but its folder is not on this session's PATH (cxg lives in cargo's folder, `~/.cargo/bin`). Then it is not missing: run it by that full path, or start each command with `PATH="$HOME/.cargo/bin:$PATH"`, and tell the person once the line that fixes their shell. Only `bravos doctor` saying `✘ cxg` means it is not installed (`bravos setup --tools` installs it, with their go-ahead).
+- cxg looks missing: Before you say cxg is missing, check where it is. Bravos keeps its own pinned cxg and GuardLink in `$BRAVOS_HOME/tools/bin` (`~/.bravos/tools/bin` unless `BRAVOS_HOME` is set), and `bravos setup` puts `cxg` and `guardlink` commands beside `bravos` for any shell when the person has none of their own; `bravos tools status` says which `cxg` a shell runs. If `cxg` is not found in your shell, it is not missing: run `"${BRAVOS_HOME:-$HOME/.bravos}/tools/bin/cxg"`, or start each command with `PATH="${BRAVOS_HOME:-$HOME/.bravos}/tools/bin:$PATH"`; with that PATH, cxg's browser replay also needs `CXG_PYTHON` and `PLAYWRIGHT_BROWSERS_PATH`, which the command beside `bravos` sets for you. Only `bravos doctor` saying `✘ cxg` means it is not installed (`bravos setup --tools` installs it, with their go-ahead).
 
 ## Do
 
