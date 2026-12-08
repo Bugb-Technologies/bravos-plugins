@@ -13,7 +13,7 @@ The usual reader is a team: the product's own security or engineering team, or a
 - **Show the whole environment.** Name the build, every config change (with the snippet), feature flags, how keys and accounts were made, what was seeded, and every helper you wrote, such as a stub handler or a gRPC worker: what it does, and how to install and run it. If a step needs a file, say where the copy is.
 - **List the roles in a table.** Who held which permission, what each was used for, and what happened. The controls that were refused belong in it too.
 - **Give two ways to reproduce:**
-  - **With cxg:** install with `cargo install cert-x-gen`, then the exact `cxg scan` command and the output to expect.
+  - **With cxg:** install it with Bravos (`bravos setup --tools`) or, for a reader without Bravos, with `cargo install cert-x-gen`; then the exact `cxg scan` command and the output to expect.
   - **By hand:** each request as a command, with the response to expect after it.
 - **Separate what was shown from what follows.** "What we showed", "What follows from the code but we did not run", "What is limited". A "not reproduced" says what was tried.
 - **Say why it is a vulnerability.** Name the promise the system makes and how it breaks. If similar issues were declined before, say why this one is different.

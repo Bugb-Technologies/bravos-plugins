@@ -44,7 +44,7 @@ Use this shape for a single-finding report, and for each finding inside an asses
 <one row per identity: the attacker's, the controls (anonymous, read-only, another tenant), the setup-only admin>
 
 ## Reproduce it with cxg
-1. Install: `cargo install cert-x-gen` (and what the template needs, e.g. Python 3); `cxg --version`.
+1. Install: with Bravos, `bravos setup --tools` (its pinned cxg, a `cxg` command beside `bravos`, or `~/.bravos/tools/bin/cxg`); without Bravos, `cargo install cert-x-gen`. Add what the template needs, e.g. Python 3; `cxg --version`.
 2. The template: where it is; `cxg template validate <file>`.
 3. The environment variables it reads, one per line, with what each is.
 4. The exact command, e.g. `cxg scan --scope http://<host>:<port> --templates <file> --timeout 120 --output <name> --output-format json` (give the scope as a URL with its port).
