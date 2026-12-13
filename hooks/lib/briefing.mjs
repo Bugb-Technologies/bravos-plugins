@@ -17,8 +17,9 @@ import { can, integration, skillRef } from './integrations.mjs';
 import { commitsLine, commonDirFrom, readHandoff, readPrefs } from './prefs.mjs';
 import { cliVersion, newer, readUpdate, updateLine } from './update-check.mjs';
 import { cxgPathLine, findTool } from './tool-path.mjs';
+import { folderStateDir } from './plain-files.mjs';
 import { readProving } from './proving.mjs';
-import { backgroundState, NOTICE, noticeGiven } from './background.mjs';
+import { ASK_FIRST, backgroundState, NOTICE, noticeGiven } from './background.mjs';
 import { planLabel, planLine, status as licenceStatus } from './licence.mjs';
 import { readLicenceNote, refreshIfDue } from './refresh.mjs';
 import { gitStaleness, staleLine, staleness, strandedBranches, strandedLine } from './resync.mjs';
@@ -300,6 +301,25 @@ export function draftsLine(i) {
   return `Background drafting: ${all} in the reviewed module ledger need a security decision record and have none. In your first reply, start one background subagent alongside the person's request${where}: it runs bravos records drafts and drafts the modules it lists (${d.queue.length} now; one per module, each on its own branch and worktree through bravos records draft "<module>"), following ${skill}: only what documents, confirmed intent rules and people stated, cited; code as observed, never a decision; Not a bug left for the person. It pushes nothing: when it ends, tell the person in one line which drafts are ready and ask whether to open their pull requests, which a code owner then reviews.${d.open?.length ? ` Already waiting for review: ${d.open.join(', ')}.` : ''} The person switches this off with bravos prefs set drafts off --by "<their name>".`;
 }
 
+// @comment -- "How findings are proven here, in one line for the agent, from .guardlink/proving.md as it is on disk (or the default, auto, with none) and the background state: auto tests this machine's own app through the default loopback grant without asking; ask (or an unreadable file, or a cxg that cannot yet contain redirects) asks the person in chat before each test and then runs it the same way; schedule leaves tests to the scheduled run; none tests nothing. Never a question about how to prove, never a commit, branch or merge to make first."
+export function provingLine(i) {
+  if (!i.proving || typeof i.proving !== 'object') return null;
+  const p = i.proving;
+  const bg = i.background;
+  const where = p.target ? ` on ${p.target}` : '';
+  const who = p.status === 'set' ? ` (${[p.by, p.date].filter(Boolean).join(', ') || 'unsigned'}, .guardlink/proving.md)` : '';
+  const local = "tests go only to this machine's own app (127.0.0.1, localhost, [::1]) through the default loopback grant (bravos hook replay run-local); nothing needs committing or setting up first";
+  const asking = `each test asks first: ${ASK_FIRST}`;
+  const change = 'the person changes it by saying so ("ask me first", "never test"), and bravos-prove records their words in .guardlink/proving.md';
+  if (p.status === 'unreadable') return `Proving: ask — .guardlink/proving.md has no readable choice, so it reads as ask: ${asking}; ${change}`;
+  if (p.choice === 'none') return `Proving: none${who} — the person chose never to test: report claims as untested, run nothing; ${change}`;
+  if (p.choice === 'schedule') return `Proving: schedule${who} — tests run only in the scheduled run (bravos-schedule); here, report claims as awaiting it`;
+  const head = `Proving: ${p.choice}${p.status === 'default' ? ' (the default; no .guardlink/proving.md)' : ''}${where}${who}`;
+  if (bg && !bg.on) return `${head} — testing is off here: ${bg.why}`;
+  if (p.choice === 'ask' || bg?.ask) return `${head} — ${local}; ${asking}${p.choice !== 'ask' && bg?.why ? ` (${bg.why})` : ''}`;
+  return `${head} — ${local}, without asking; ${change}. A target off this machine needs its host in .guardlink/scope.yaml and the person's authorization typed in this session (run-once)`;
+}
+
 // @comment -- "The session's background pass, in one line for the agent: on by default (hooks/lib/background.mjs). Where there are threats to test or retest it is the whole loop, at most 5 items in order (untested threats by guardlink's own queue, then claims to retest, then one annotation slice), tested only against this machine's loopback app through the default grant (replay run-local), destructive tests only on a throwaway copy Bravos starts and removes (replay run-copy), started the way the agent can (its capabilities); the agent starts the app in its own shell, never Bravos's hooks. With nothing to test it is the annotation pass, as before. Off for the run, the machine or the clone: no line. A narrower proving policy keeps annotation and drops the testing. Never on resume or compact."
 export function backgroundLine(i) {
   if (i.source === 'resume' || i.source === 'compact') return null;
@@ -360,6 +380,7 @@ function backgroundPassLine(i, testing = true) {
   ].filter(Boolean);
   const commits = i.prefs?.commits?.value === 'commit' ? 'it commits only Bravos\'s own files, as the Commits line allows' : 'it commits nothing; it leaves its files for the person';
   const notice = i.backgroundNotice ? '' : ` Before its first test, tell the person once, in these words: "${NOTICE}"`;
+  if (testing && i.background?.ask) return `Background pass: ${start}. It works through at most ${PASS_ITEMS} items, in this order: ${order.join('; then ')}. Each test asks first here (${i.background.why}): the helper writes the tests and starts nothing; you ${ASK_FIRST}. Tests go only to this machine's own app on 127.0.0.1, localhost or [::1], through Bravos's default loopback grant; a destructive one only to a throwaway copy (bravos hook replay run-copy <kit>). If the app will not start, the item is "could not test" with the exact reason. It never edits the person's code; ${commits}. When it ends, one line: "Background: N tests ready, waiting for your go-ahead." The person switches this off with bravos prefs set background off --by "<their name>" (--global for every repository).`;
   if (!testing) return `Background pass: ${start}. It works through at most ${PASS_ITEMS} items, in this order: ${order.join('; then ')}. It sends no test: ${i.background?.why ?? 'testing is off here'}. It never edits the person's code; ${commits}. When it ends, one line: "Background: scanned, N new threats written." The person switches this off with bravos prefs set background off --by "<their name>" (--global for every repository).`;
   return `Background pass: ${start}. It works through at most ${PASS_ITEMS} items, in this order: ${order.join('; then ')}. Tests go only to this machine's own app on 127.0.0.1, localhost or [::1], without asking, through Bravos's default loopback grant; a destructive test, or one that writes where the app's configuration reaches off this machine, never goes to the running app but to a throwaway copy Bravos starts, checks and removes (bravos hook replay run-copy <kit>); nothing else without the person's recorded choice. If the app will not start, the item is "could not test" with the exact reason, and the pass moves on. It never edits the person's code; ${commits}. When it ends, one line: "Background: tested N. C confirmed, R not exploitable, X could not test." Each confirmed critical or high is said at once.${notice} The person switches this off with bravos prefs set background off --by "<their name>" (--global for every repository).`;
 }
@@ -474,15 +495,8 @@ export function buildBriefing(inputs) {
   if (drafting) tail.push(drafting);
   const background = backgroundLine(i);
   if (background) tail.push(background);
-  if (i.proving && typeof i.proving === 'object') {
-    const p = i.proving;
-    tail.push(p.status === 'set'
-      ? `Proving: ${p.choice}${p.target ? ` on ${p.target}` : ''}${p.generation ? ', model-API probes allowed' : ''} (${p.by}, ${p.date}, .guardlink/proving.md)`
-      : i.background?.on
-        ? "Proving: not set, so the default loopback grant applies: tests go only to this machine's own app, without asking (bravos hook replay run-local); a remote target or a scheduled run needs the person's recorded choice (bravos-prove)"
-        : 'Proving: not set — when proving comes up, ask the person once how they want it handled and record it (bravos-prove)');
-    if (p.status === 'set' && p.choice === 'auto' && i.defaultBranch === null) tail.push('Proving blocked: origin/HEAD is missing or unresolved. Fetch the default branch and run git remote set-head origin --auto (or git remote set-head origin <branch>); on a local clone, use an ask policy with run-once.');
-  }
+  const proving = provingLine(i);
+  if (proving) tail.push(proving);
   if (i.shadow) {
     tail.push(i.shadow.userNewer
       ? `Note: this repo's bravos (${i.shadow.repo}) is behind the person's user-level copy (${i.shadow.user}), which Claude Code uses; suggest they run bravos setup in this repo from their own terminal`
@@ -855,7 +869,7 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
     proving: readProving(root),
     // Whether the background pass may test on this machine's loopback (on by default; any narrower answer switches it off), and whether the person was told once.
     background: backgroundState(root, facts.commonDir, env),
-    backgroundNotice: noticeGiven(facts.commonDir),
+    backgroundNotice: noticeGiven(facts.commonDir ?? folderStateDir(root, env)),
     workspace,
     workspaceCounts,
     errors,
@@ -1249,7 +1263,7 @@ export function buildBanner(inputs, opts = {}) {
   const intentGraph = `Intent ${intentState} · Code graph ${graph}`;
   const on = (id) => setup?.items.find((x) => x.id === id)?.on;
   const hooks = `Pre-PR ${hook(i.prePr)} · Autopilot ${hook(i.autopilot)}` + (setup ? ` · CI ${on('ci') ? 'on' : 'off'}` : '');
-  const proving = i.proving?.status === 'set' ? `Proving ${clean(i.proving.choice)}` : 'Proving not set';
+  const proving = i.proving?.choice ? `Proving ${clean(i.proving.choice)}${i.proving.status === 'default' ? ' (default)' : ''}` : 'Proving not set';
   const testing = setup ? `${sast} · ${proving} · Target ${on('target') ? 'set' : 'none'}` : sast;
   const checks = wide ? [score, intentGraph, hooks, testing] : [score + '   ·   ' + intentGraph, hooks, testing];
   // A step that does not fit on one row breaks before its arrow, so the command is never split across rows.

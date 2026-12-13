@@ -1,10 +1,10 @@
 // @comment -- "bravos threat cards PostToolUse hook entry (Claude Code and Codex; Cursor postToolUse on Write; Antigravity PostToolUse, delivered at its next PreInvocation with --deliver; opencode and omp through their plugins): after an edit, shows the developer a card for each new critical or high exposure no test has confirmed or refuted (hooks/lib/cards.mjs), gives the agent one line to raise it, logs it for bravos watch and, when the person turned it on, sends a desktop notification. Silent when BRAVOS_THREAT_CARDS=off, when the person switched cards off (bravos prefs set cards off), or when it is the plugin's copy in a repository that registers its own; the no-record nudge has its own switch (bravos prefs set nudge off). Always exits 0; a failure shows nothing."
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agentLine, decideCards, notify, readSeen, renderCard, targetRecorded, writeSeen } from './lib/cards.mjs';
-import { gitCommonDir, readPrefs } from './lib/prefs.mjs';
+import { readPrefs, stateDir } from './lib/prefs.mjs';
 import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, isShellTool, normalize, queueNote, shellCommandOf } from './lib/agent-io.mjs';
 import { changedFiles, readWatch, snapshot, writeFastPath, writeWatch } from './lib/shell-writes.mjs';
 import { audience } from './lib/audience.mjs';
@@ -64,6 +64,18 @@ function deferToRepo(root) {
   return false;
 }
 
+// The folder a hook works in when git does not know it: the nearest folder at or above cwd holding .guardlink, or null.
+function plainRoot(cwd) {
+  let dir;
+  try { dir = realpathSync(cwd); } catch { return null; }
+  for (;;) {
+    if (existsSync(join(dir, '.guardlink'))) return dir;
+    const up = join(dir, '..');
+    if (realpathSync(up) === dir) return null;
+    dir = realpathSync(up);
+  }
+}
+
 async function main() {
   let out = {};
   const asked = harnessArg(process.argv);
@@ -75,9 +87,10 @@ async function main() {
     if (audience(process.env).kind === 'none') throw new Error('off');
     n = normalize(asked, await readPayload(), process.env);
     const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: n.cwd || process.cwd(), encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
-    if (top.status !== 0) throw new Error('not a repository');
-    const root = top.stdout.trim();
-    commonDir = gitCommonDir(root);
+    // A folder git does not know is its own root when Bravos is set up in it (.guardlink there); its seen cards live under the Bravos home.
+    const root = top.status === 0 ? top.stdout.trim() : plainRoot(n.cwd || process.cwd());
+    if (!root) throw new Error('not a Bravos folder');
+    commonDir = stateDir(root);
     if (deferToRepo(root)) throw new Error('repo copy');
     // Antigravity's PreInvocation: hand over what its after-edit hooks queued for this session, and nothing else.
     if (process.argv.includes('--deliver')) {

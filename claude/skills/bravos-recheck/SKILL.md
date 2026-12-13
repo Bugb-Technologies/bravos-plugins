@@ -18,7 +18,7 @@ description: "Keep findings from going stale after code changes: list the claims
 3. For each stale claim, re-read the code beneath it and decide whether the claim still says what the code does. If it does not, fix the annotation in this session with bravos-annotate's rules (write an `@audit` beside a claim you did not write rather than editing it).
 4. Re-lock only the claims you re-read and still hold: preview with `guardlink verify <file:line> --dry-run`, then run `guardlink verify <file:line>`. Never re-lock a claim you did not read.
 5. Use `guardlink hypothesis list --json` to select the affected exposure keys, including retest and previously tested claims whose result expired. Resolve a sidecar declaration against the logical application source in the model. Include affected callers and shared controls even when the route itself did not move. Take design rules first: `bravos rules --json` lists each rule the team's design states with its status and the files it is enforced in; a rule that is `broken` or `retest-due`, or one with a file this change touched (a role table or policy file counts, not only the check), is retested before anything else, because its "held" result no longer describes the code.
-6. Follow bravos-prove with the previously bound kit and original positive control. Check the committed .guardlink/scope.yaml and the effective proving policy. Rebuild or restart the authorized target from the changed code before replay. If no matching kit exists, use bravos-templatize. Replaying with the same test bytes gives a comparable result.
+6. Follow bravos-prove with the previously bound kit and original positive control. Check the effective proving choice (the briefing's `Proving:` line; `.guardlink/proving.md` as it is on disk, auto by default) and, for a target off this machine, `.guardlink/scope.yaml`; nothing needs committing first. Rebuild or restart the authorized target from the changed code before replay. If no matching kit exists, use bravos-templatize. Replaying with the same test bytes gives a comparable result.
 7. Confirm the ledger records this run on the intended claim. A previously reproduced exploit that no longer triggers is still pending until the engine supplies conclusive evidence that the control held. Report partial, refused and unrecorded outcomes individually. Preserve the earlier reproduction in history.
 8. Check the fix added nothing: `guardlink diff <base> --fail-on-new --markdown`, then `guardlink lint . --since <base> --json`, applying each `fix` only to lines this session wrote.
 9. Re-read the queue with `guardlink hypothesis next --json` and name the next item.
@@ -28,7 +28,7 @@ description: "Keep findings from going stale after code changes: list the claims
 - Re-lock a stale claim with `guardlink verify --stale` or `--all` in bulk; each re-lock asserts a control still holds, so it needs the code read first.
 - Remove or edit a `@confirmed` line; after a replay shows the exploit no longer works, the human removes it.
 - Call a fix verified because the code changed, because a scan found nothing, or because a run was killed or refused.
-- Replay against a target outside the committed scope, or without the human's typed authorization when it is not loopback.
+- Replay against a host off this machine that `.guardlink/scope.yaml` does not list, or without the human's typed authorization when it is not loopback.
 - Write `@accepts` or `@entitles`.
 
 ## Done when

@@ -1,6 +1,6 @@
 ---
 name: bravos-schedule
-description: "Set up recurring security upkeep with each harness's own mechanism: an in-session /loop driven by a committed .claude/loop.md while the user works, the nightly GitHub Actions workflow for work while the laptop is closed, or a Claude Code cloud scheduled task the user creates. The nightly can also replay retest kits against a target the committed, reviewed scope authorizes; loops never test. Use when asked to keep annotating while I work, run something nightly or on a schedule, or check the threat model periodically."
+description: "Set up recurring security upkeep with each harness's own mechanism: an in-session /loop driven by a committed .claude/loop.md while the user works, the nightly GitHub Actions workflow for work while the laptop is closed, or a Claude Code cloud scheduled task the user creates. The nightly can also replay retest kits against a target the repository's scope file authorizes, under a scheduled proving choice; loops never test. Use when asked to keep annotating while I work, run something nightly or on a schedule, or check the threat model periodically."
 ---
 <!-- bravos:generated -->
 
@@ -22,12 +22,12 @@ description: "Set up recurring security upkeep with each harness's own mechanism
 3. Nightly workflow: run `bravos setup --ci`, keep the variant for the team's harness (`bravos-nightly-claude.yml` or `bravos-nightly-codex.yml`) and delete the other. A team on GitHub Copilot uses `bravos setup --workflows nightly-copilot` instead: it opens an issue each night and assigns it to Copilot's cloud agent, which needs the secret `COPILOT_ASSIGN_TOKEN` (a Copilot user's personal access token) and `BRAVOS_LICENCE` as an Agents secret. Tell the user the secret it needs (`CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, made once with `claude setup-token` so the run uses their Claude plan, or `OPENAI_API_KEY` for Codex) and to allow GitHub Actions to create pull requests in the repo settings.
 4. Cloud scheduled task: a skill cannot create one. Give the user the prompt to paste into `/schedule`: follow bravos-annotate in slice mode on the next unannotated files, run its lint gate, and open one pull request whose body carries bravos-ship's Security gate section. Tell them the task clones the default branch and runs at most hourly.
 5. State the spend before the user starts any of them: files per run (the default slice is five) times runs per day, and that each run spends model tokens.
-6. For the Claude Code and Codex nightlies, select scheduled proving in the committed human policy and review the scope and exact target. Only checked-in, bound JavaScript kits are eligible. Configure BRAVOS_SCAN_TARGET and BRAVOS_APP_START for the disposable local build and the identities each kit requires. Keep session state in CI secrets. A disabled or ask-only policy skips the scan. Report missing prerequisites, partial executions and unrecorded results separately. Copilot schedules annotation only.
+6. For the Claude Code and Codex nightlies, record scheduled proving in `.guardlink/proving.md` (`choice: schedule`, the person's words and name) and review the scope and exact target with them. The nightly runs on the repository GitHub checks out, so it sees the files that are pushed there; when and what to push is the person's choice. Only bound JavaScript kits are eligible. Configure BRAVOS_SCAN_TARGET and BRAVOS_APP_START for the disposable local build and the identities each kit requires. Keep session state in CI secrets. A disabled or ask-only policy skips the scan. Report missing prerequisites, partial executions and unrecorded results separately. Copilot schedules annotation only.
 
 ## Never
 
 - Create, enable or change a schedule the user did not ask for, or at a faster cadence than they agreed.
-- Schedule a live test from a loop, or add a nightly scan the user did not ask for. The nightly scan never generates probes, never uses `--destructive-ok`, and never runs without the committed scope's human-written attestation.
+- Schedule a live test from a loop, or add a nightly scan the user did not ask for. The nightly scan never generates probes, never uses `--destructive-ok`, and never runs without the scope's human-written attestation.
 - Write an API key, token or session into a file or a workflow; secrets live in the repo's secret store.
 - Let a loop push, open a pull request, or write `@accepts`, `@entitles` or `@confirmed`.
 

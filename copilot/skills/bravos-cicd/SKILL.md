@@ -31,7 +31,7 @@ description: "Audit and write the repo's security CI: the bravos PR gate (valida
 - Write a secret, token, licence or session into a workflow or any committed file.
 - Interpolate pull-request, issue or comment text, or a branch name, directly into a `run:` line.
 - Use `guardlink validate . --strict` as a PR gate on a repo with recorded legacy exposures; it fails on every one of them, not on what the PR adds.
-- Add live testing to the PR gate. Only the reviewed scheduled workflow may replay bound kits under a current scheduled proving grant and committed scope. Check that disabling the policy stops replay before any target contact.
+- Add live testing to the PR gate. Only the scheduled workflow may replay bound kits, under a scheduled proving choice and the scope file's human-written attestation. Check that disabling the policy stops replay before any target contact.
 - Delete or rewrite a workflow bravos did not write without the user's go-ahead.
 - Write `@accepts`, `@entitles` or `@confirmed`.
 

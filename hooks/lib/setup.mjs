@@ -67,11 +67,12 @@ export function readSetup(root, i = {}, harness = 'other') {
     },
     {
       id: 'proving',
-      on: i.proving?.status === 'set',
+      // Automatic proving on this machine's own app is the default, so a folder with no proving.md has it; only a file whose choice cannot be read is not on.
+      on: i.proving?.status === 'set' || i.proving?.status === 'default',
       label: 'choose how findings are proven',
       cta: 'say "prove the top 3"',
-      unlocks: '"prove the top 3" runs the way the team chose, without asking each time',
-      how: `ask "prove the top 3 threats" — the agent asks once how you want proving handled (${skill('bravos-prove', harness)})`,
+      unlocks: '"prove the top 3" runs the way you chose: on this machine\'s own app, by default without asking',
+      how: `say how you want proving handled ("ask me first", "never test"); the agent records your words in .guardlink/proving.md (${skill('bravos-prove', harness)})`,
     },
     {
       id: 'target',
