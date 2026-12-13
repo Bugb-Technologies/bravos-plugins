@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, lstatSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { plainFiles } from './plain-files.mjs';
 
 const OUTPUT_CAP = 64 * 1024 * 1024;
 
@@ -63,6 +64,8 @@ export function safeSessionId(id) {
 }
 
 export const SNAPSHOT_MAX_FILES = 2000;
+/** A folder without git is fingerprinted whole at session start; past this many files it is not, and the end-of-turn check has no baseline there. */
+export const PLAIN_SNAPSHOT_MAX_FILES = 5000;
 const SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 const SNAPSHOT_KEEP_MS = 7 * 86400000;
 const snapshotDir = (root) => join(root, '.bravos', 'watch', 'turn-base');
@@ -145,7 +148,7 @@ export async function takeSnapshot(root, sessionId, { env = process.env, run = a
     if (existsSync(file)) return file;
     const o = { cwd: root, env, timeoutMs: 5000 };
     const head = await run('git', ['rev-parse', 'HEAD'], o);
-    if (head.status !== 0) return null;
+    if (head.status !== 0) return plainSnapshot(root, dir, file, now);
     const files = Object.create(null);
     let n = 0;
     for (const rel of await workingChanges(root, env, run)) {
@@ -170,6 +173,25 @@ export async function takeSnapshot(root, sessionId, { env = process.env, run = a
   } catch {
     return null;
   }
+}
+
+// @comment -- "The start snapshot for a folder git cannot diff (no git, or no commit yet): every file walked from disk (plain-files.mjs, dependency and runtime folders skipped) with its content fingerprint, marked plain, so the end-of-turn check compares the folder against it file by file. Over PLAIN_SNAPSHOT_MAX_FILES it records no files and says truncated, and the check stays quiet there rather than calling every file changed."
+function plainSnapshot(root, dir, file, now) {
+  const listed = plainFiles(root, { max: PLAIN_SNAPSHOT_MAX_FILES });
+  const files = Object.create(null);
+  if (!listed.truncated) for (const rel of listed) files[rel] = fingerprint(root, rel);
+  mkdirSync(dir, { recursive: true });
+  const ignore = join(root, '.bravos', 'watch', '.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
+  writeFileSync(file, JSON.stringify({ at: new Date(now).toISOString(), head: 'plain', plain: true, files, hunks: {}, truncated: !!listed.truncated }));
+  return file;
+}
+
+// @comment -- "The files a folder without git holds now, for comparison with its plain start snapshot; empty when the snapshot could not list them (truncated)."
+export function plainChanges(root, snapshot) {
+  if (!snapshot?.plain || snapshot.truncated) return new Set();
+  const listed = plainFiles(root, { max: PLAIN_SNAPSHOT_MAX_FILES });
+  return listed.truncated ? new Set() : new Set(listed);
 }
 
 // @comment -- "Reads a session's start snapshot; a missing, unreadable or malformed one is null, which keeps the pre-snapshot behaviour."

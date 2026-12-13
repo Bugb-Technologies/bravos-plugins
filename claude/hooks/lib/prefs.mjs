@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { folderStateDir } from './plain-files.mjs';
 
 export const PREFS_SCHEMA = 'bravos.prefs/v1';
 /** commit: commit Bravos's own files without asking. leave: never commit them, list them. ask: ask each session (the default when nothing is recorded). */
@@ -30,6 +31,11 @@ export function gitCommonDir(root, env = process.env) {
   const r = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
   if (r.error || r.status !== 0) return null;
   return commonDirFrom(root, r.stdout);
+}
+
+// @comment -- "Where Bravos keeps this machine's own state for a folder (notice markers, seen cards): the clone's git directory, or for a folder git does not know, a folder for it under the Bravos home (plain-files.mjs folderStateDir). Never inside the folder itself."
+export function stateDir(root, env = process.env) {
+  return gitCommonDir(root, env) ?? folderStateDir(root, env);
 }
 
 /** git prints the directory relative to where it ran ('.git') or absolute (a worktree); empty means none. */

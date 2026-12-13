@@ -1,4 +1,4 @@
-// @comment -- "The record guard around shell calls (1.29.5): an agent that writes a covered file through the shell (a redirect, tee, sed -i, cp or mv onto it, truncate, dd of=, an interpreter one-liner that opens it for writing) is stopped once before the call, as an edit is; and after every shell call the covered files whose content changed since the last look are found, so their rules are handed over even when the command hid the write. Before: shellWriteTargets reads only the obvious forms and never guesses; a command it cannot read goes through and the after-call check catches it. After: snapshot hashes only the covered files that differ from HEAD (git diff, untracked files), so it stays cheap. The fast path's literals let the shell skip bravos for a command that names no covered path."
+// @comment -- "The record guard around shell calls (1.29.5): an agent that writes a covered file through the shell (a redirect, tee, sed -i, cp or mv onto it, truncate, dd of=, an interpreter one-liner that opens it for writing) is stopped once before the call, as an edit is; and after every shell call the covered files whose content changed since the last look are found, so their rules are handed over even when the command hid the write. Before: shellWriteTargets reads the obvious forms exactly; when a command also holds a write whose target it cannot read (a variable, an expression: python3 - <<EOF … open(p,'w')), every covered path the command names counts as written, so it is refused once too (a false refusal costs one stop, a miss costs the rule). A command that names no covered path, or hides it entirely, goes through and the after-call check catches it. After: snapshot hashes only the covered files that differ from HEAD (git diff, untracked files), so it stays cheap. The fast path's literals let the shell skip bravos for a command that names no covered path."
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -72,12 +72,22 @@ const operands = (ws, takesValue = /^$/) => {
   return out;
 };
 
-// @comment -- "The files a shell command obviously writes: the target of a redirect (> or >>, not /dev/null or a descriptor); every file tee writes; the files of sed -i, perl -i (-pi) and ruby -i; the destination of cp, mv and install (the last operand, or -t's folder); truncate's files; dd of=; and a python, node, perl or ruby one-liner that opens a quoted path for writing (open(p, 'w' or 'a' or 'x' or '+'), Path(p).write_text or write_bytes, writeFileSync, appendFileSync, createWriteStream). Nothing else is guessed: a script file, a variable or an encoded command is left to the after-call check."
+// @comment -- "The files a shell command obviously writes: the target of a redirect (> or >>, not /dev/null or a descriptor); every file tee writes; the files of sed -i, perl -i (-pi) and ruby -i; the destination of cp, mv and install (the last operand, or -t's folder); truncate's files; dd of=; and a python, node, perl or ruby one-liner that opens a quoted path for writing (open(p, 'w' or 'a' or 'x' or '+'), Path(p).write_text or write_bytes, writeFileSync, appendFileSync, createWriteStream). Only quoted or literal paths are targets here; a write to a variable makes shellWriteScan say unresolved instead, and a script file or an encoded command is left to the after-call check."
 export function shellWriteTargets(command) {
+  return shellWriteScan(command).targets;
+}
+
+// @comment -- "shellWriteTargets' reading, plus whether the command holds a write whose target it cannot read: a shell target that is a variable or a substitution ($f, \"$f\", `…`), or an interpreter call that writes to an expression rather than a quoted path (python open(p, 'w' or 'a' or 'x' or '+'), a .write_text or .write_bytes not on Path('literal'), shutil copy or move, os.replace or rename; node fs writeFile, appendFile, createWriteStream, copyFile or rename on a variable; perl open for writing to a variable; ruby File.write or File.open for writing on a variable). coveredShellWrites then treats every covered path the command names as written: a false refusal costs one stop with the record, a miss costs the rule."
+export function shellWriteScan(command) {
   const text = String(command ?? '');
-  if (!text) return [];
+  if (!text) return { targets: [], unresolved: false };
   const out = new Set();
-  const add = (p) => { if (p && !NOT_FILES.test(p) && !/[$`]/.test(p)) out.add(p); };
+  let unresolved = false;
+  const add = (p) => {
+    if (!p || NOT_FILES.test(p)) return;
+    if (/[$`]/.test(p)) unresolved = true;
+    else out.add(p);
+  };
   for (const part of partsOf(text)) {
     // Redirects: > file, >> file, 2> file, &> file (the word right after the operator).
     for (const m of part.matchAll(/(?:^|[^<>&\d\\])(?:\d|&)?>>?\|?\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>()"']+))/g)) add(m[1] ?? m[2] ?? m[3]);
@@ -103,6 +113,8 @@ export function shellWriteTargets(command) {
       else {
         const ops = operands(w, /^-(?:m|o|g|S)$/);
         if (ops.length >= 2) add(ops[ops.length - 1]);
+        // mv takes its sources away: each one changes as much as the destination does.
+        if (prog === 'mv') for (const f of ops.slice(0, -1)) add(f);
       }
     } else if (prog === 'truncate') for (const f of operands(w, /^-[sr]$/)) add(f);
     else if (prog === 'dd') for (const x of w) { const m = /^of=(.+)$/.exec(x); if (m) add(m[1]); }
@@ -114,8 +126,29 @@ export function shellWriteTargets(command) {
     for (const m of text.matchAll(/\b(?:writeFileSync|appendFileSync|createWriteStream|writeFile|appendFile)\(\s*(['"`])([^'"`\n]+)\1/g)) add(m[2]);
     for (const m of text.matchAll(/\bopen\(\s*(?:my\s+)?\$?\w*\s*,\s*(['"])(>>?|\+<)\1\s*,\s*(['"])([^'"\n]+)\3/g)) add(m[4]);
     for (const m of text.matchAll(/\bFile\.(?:write|open)\(\s*(['"])([^'"\n]+)\1/g)) add(m[2]);
+    // The same writes with a target the parser cannot read (a variable, an expression).
+    const quoted = /^\s*(['"`])/;
+    // python open(p, 'w'), perl open(my $fh, '>', $f): an open for writing whose first argument is not a quoted path.
+    for (const m of text.matchAll(/\bopen\(\s*([^,()]+?)\s*,\s*(?:mode\s*=\s*)?(['"])([^'"\n]*)\2/g)) if (!quoted.test(m[1]) && /[wax+]|^\+?>/.test(m[3])) unresolved = true;
+    for (const m of text.matchAll(/\.write_(?:text|bytes)\(/g)) if (!/\bPath\(\s*(['"])[^'"\n]+\1\s*\)\s*$/.test(text.slice(0, m.index))) unresolved = true;
+    if (/\bshutil\.(?:copy\w*|move)\(|\bos\.(?:replace|rename)\(/.test(text)) unresolved = true;
+    for (const m of text.matchAll(/\b(?:writeFileSync|appendFileSync|createWriteStream|writeFile|appendFile|copyFileSync|copyFile|renameSync)\(\s*([^,)]*)/g)) if (!quoted.test(m[1])) unresolved = true;
+    if (/\bfs\.rename\(/.test(text)) unresolved = true;
+    // perl: open(FH, '>', $f) or open(FH, ">$f").
+    if (/\bopen\(\s*(?:my\s+)?\$?\w+\s*,\s*(['"])\+?>>?\1\s*,\s*(?!['"])/.test(text) || /\bopen\(\s*(?:my\s+)?\$?\w+\s*,\s*(['"])\+?>>?\s*\$/.test(text)) unresolved = true;
+    for (const m of text.matchAll(/\bFile\.write\(\s*([^,)]*)/g)) if (!quoted.test(m[1])) unresolved = true;
+    for (const m of text.matchAll(/\bFile\.open\(\s*([^,)]*),\s*(['"])([^'"\n]*)\2/g)) if (!quoted.test(m[1]) && /[wa+]/.test(m[3])) unresolved = true;
   }
-  return [...out];
+  return { targets: [...out], unresolved };
+}
+
+// Every path-like literal a command names: quoted strings and bare words that hold a / or a file extension.
+function namedPaths(command) {
+  const out = new Set();
+  const text = String(command ?? '');
+  for (const m of text.matchAll(/(['"`])([^'"`\n]+?)\1/g)) out.add(m[2].trim());
+  for (const m of text.matchAll(/(?:^|[\s=(,;'"`])((?:\.{0,2}\/)?[\w@.+-]+(?:\/[\w@.+-]+)*\.?[\w-]*)/g)) out.add(m[1]);
+  return [...out].filter((p) => p && /[/.]/.test(p) && !/[\s$`*?]/.test(p) && !/^\.+$/.test(p));
 }
 
 // @comment -- "The files a shell command would obviously write that an adopted record covers, as repository paths (a target relative to where the command runs, or absolute inside the repository; one outside it is not this repository's). The application's own record (SDR-0) refuses no edit, so it is left out, as for an edit."
@@ -143,7 +176,9 @@ export function coveredShellWrites(root, cwd, command, records) {
   const top = real(root);
   const base = real(cwd || root);
   const out = new Set();
-  for (const t of shellWriteTargets(command)) {
+  const scan = shellWriteScan(command);
+  // A write the parser cannot read the target of: every covered path the command names counts as written.
+  for (const t of scan.unresolved ? [...scan.targets, ...namedPaths(command)] : scan.targets) {
     const abs = real(isAbsolute(t) ? t : resolve(base, t));
     const rel = relative(top, abs).split('\\').join('/');
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;

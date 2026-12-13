@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { folderId, folderStateDir } from './plain-files.mjs';
 import { readModel, sarifCwes, triageFinding } from './sast-link.mjs';
 import { findingByDesign, latestRun } from './sast.mjs';
 import { allRecords } from './records.mjs';
@@ -22,17 +23,18 @@ export const STATES = Object.freeze([
   ['not-reached', 'Not reached'],
 ]);
 
-// @comment -- "Which repository a replay record belongs to. Receipts live machine-wide under the Bravos home and name their kit by its path in the repository, which another repository can share (kit names come from the threat). A record counts for this repository only when its repository fingerprint (the root commit, written since this change) is one of this repository's root commits, or its checkout commit is in this repository's object store (one git cat-file --batch-check for all of them), which keeps clones and worktrees of one project together. A record with neither counts for none."
+// @comment -- "Which repository a replay record belongs to. Receipts live machine-wide under the Bravos home and name their kit by its path in the repository, which another repository can share (kit names come from the threat). A record counts for this repository only when its repository fingerprint (the root commit, written since this change) is one of this repository's root commits, or its checkout commit is in this repository's object store (one git cat-file --batch-check for all of them), which keeps clones and worktrees of one project together. A folder git cannot name (no git, or no commit yet) is fingerprinted by its real path (plain-files.mjs folderId), and its records count for it alone. A record with neither counts for none."
 export function repoFingerprint(root) {
-  const r = spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000 });
-  return r.status === 0 ? String(r.stdout).split('\n').filter((x) => /^[0-9a-f]{40}$/.test(x)).sort()[0] ?? null : null;
+  const r = spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+  return (r.status === 0 ? String(r.stdout).split('\n').filter((x) => /^[0-9a-f]{40}$/.test(x)).sort()[0] : null) ?? folderId(root);
 }
 export function ownRecords(root, records) {
-  const roots = new Set(String(spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000 }).stdout ?? '').split('\n').filter(Boolean));
+  const roots = new Set(String(spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).stdout ?? '').split('\n').filter(Boolean));
+  if (!roots.size) roots.add(folderId(root));
   const checkouts = [...new Set(records.map((r) => r?.checkout).filter((c) => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c)))];
   const known = new Set();
   if (checkouts.length) {
-    const out = spawnSync('git', ['cat-file', '--batch-check'], { cwd: root, input: checkouts.join('\n') + '\n', encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024 });
+    const out = spawnSync('git', ['cat-file', '--batch-check'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], input: checkouts.join('\n') + '\n', encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024 });
     for (const line of String(out.stdout ?? '').split('\n')) { const [sha, type] = line.split(' '); if (type === 'commit') known.add(sha); }
   }
   return records.filter((r) => (typeof r?.repo === 'string' && roots.has(r.repo)) || (typeof r?.checkout === 'string' && known.has(r.checkout)));
@@ -92,8 +94,8 @@ export function replayFacts(root, env = process.env) {
   const testing = new Set();
   const latest = new Map();
   try {
-    const gitDir = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root, encoding: 'utf8', timeout: 10000 }).stdout.trim();
-    const lock = join(gitDir, 'bravos-replay.lock');
+    const gitDir = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).stdout.trim();
+    const lock = join(gitDir || folderStateDir(root, env), 'bravos-replay.lock');
     const pid = Number(readFileSync(join(lock, 'pid'), 'utf8'));
     let alive = false;
     try { process.kill(pid, 0); alive = true; } catch (e) { alive = e?.code === 'EPERM'; }

@@ -1,19 +1,21 @@
 # bravos starter scope for cxg scan — loopback only.
 #
-# Copy to .guardlink/scope.yaml and commit it. An automatic run needs it merged to the default
-# branch; a run against a host that is not loopback needs it reviewed in a PR first.
+# Copy to .guardlink/scope.yaml. Tests of this machine's own app (loopback) need no scope file:
+# Bravos uses its own loopback-only scope. A run against a host that is not loopback needs that
+# host listed below and the person's authorization typed in the session that runs it. Bravos
+# reads this file as it is on disk; committing it is your own choice.
 # cxg reads it through `cxg scan --scope-file`; each field below is explained where it is set.
 #
 # This starter allows only the read-mostly methods, a small budget, and no disposable-host
 # grants, so destructive probe classes stay limited to a loopback target. Widening any of
-# it is a decision for the person who owns the target, made in the reviewed PR.
+# it is a decision for the person who owns the target.
 
 # The human's written authorization, in their own words, typed in the session that runs
 # the test. bravos never writes this line for them. Leave it empty until they do.
 authorization_attestation: ""
 
 # A strict bound: cxg refuses every method not listed, even with --destructive-ok. A test that
-# needs PUT, PATCH or DELETE needs them added here, in the reviewed PR, by the target's owner.
+# needs PUT, PATCH or DELETE needs them added here by the target's owner.
 method_allowlist: [GET, POST, HEAD, OPTIONS]
 
 # Empty means every path under --target. Narrow it to the routes under test.

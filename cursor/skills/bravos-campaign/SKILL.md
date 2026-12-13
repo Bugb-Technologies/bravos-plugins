@@ -30,7 +30,7 @@ description: "Reach a security goal over many rounds and then stop: annotation c
 
 - Give two subagents overlapping files, or let one write outside its batch.
 - Commit a batch whose gate failed, or carry on past a goal that is already met.
-- Run a live test against anything but loopback, unless the host is in a committed, reviewed `scope.yaml` and the human typed their authorization in this session; never use `--destructive-ok` in a campaign.
+- Run a live test against anything but loopback, unless the host is listed in `.guardlink/scope.yaml` and the human typed their authorization in this session; never use `--destructive-ok` in a campaign.
 - Launch an external agent CLI (a guardlink or cxg agent flag) for a batch; subagents come from the harness this session runs in.
 - Open or update a pull request, or push, unless the user asked for it.
 - Write `@accepts`, `@entitles` or `@confirmed`.

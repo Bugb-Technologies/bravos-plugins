@@ -1,5 +1,6 @@
-// @comment -- "Whether this clone's background pass is on (scan, annotate, test on this machine's loopback, confirm), decided in one place so the briefing and the replay's local mode never disagree. On by default. Each of these turns it off, and none can turn it on: BRAVOS_BACKGROUND=off for the run; CI (the nightly does that work there); the machine-wide answer (bravos prefs set background off --global); this clone's answer (bravos prefs set background off); and a proving policy in the working tree whose choice is anything but auto (none, ask, schedule, or unreadable), on whatever branch, committed or not, because a recorded narrower choice always wins. Reads files only; writes only the first-test notice marker under the git directory."
+// @comment -- "Whether this folder's background pass is on (scan, annotate, test on this machine's loopback, confirm), and whether its tests ask first, decided in one place so the briefing and the replay's local mode never disagree. On by default, testing without asking. Each of these turns it off, and none can turn it on: BRAVOS_BACKGROUND=off for the run; CI (the nightly does that work there); the machine-wide answer (bravos prefs set background off --global); this clone's answer (bravos prefs set background off); and a proving policy on disk saying none (or never) or schedule. A policy saying ask, or one whose choice cannot be read, keeps testing on but asks first: the agent asks the person in chat before each test and passes their answer to the replay. The file is read as it is on disk, committed or not, in a git repository or not. Reads files only; writes only the first-test notice marker in this folder's state directory (the git directory, or this machine's Bravos home for a folder without one)."
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { provingChoice } from './proving.mjs';
 import { join } from 'node:path';
 import { bravosHome } from './palette.mjs';
 import { spawnSync } from 'node:child_process';
@@ -9,8 +10,8 @@ import { newer } from './update-check.mjs';
 
 export const BACKGROUND_ENV = 'BRAVOS_BACKGROUND';
 
-// @comment -- "The first cxg release whose browser probes keep every request on the scope's hosts, redirects included. The cxg bot measured (2026-11-29, cxg 1.9.2 and main) that cxg.fetch and fetchAs follow a 302 off the allowlist, checking only the first URL, and that page navigations, the page's own sub-resources and its WebSockets are not routed through the scope check; rawAs, cxg.ws, sockets and grpc hold. Until a cxg with that fix is installed, the default loopback grant does not test at all: Bravos cannot keep its promise that tests stay on this machine. A placeholder for now: no cxg release yet has the fix; it is replaced with the real version when cxg releases it."
-export const CXG_CONTAINMENT_MIN = '1.99.0';
+// @comment -- "The first cxg release whose browser probes keep every request on the scope's hosts, redirects included. The cxg bot measured (2026-11-29, cxg 1.9.2 and main) that cxg.fetch and fetchAs follow a 302 off the allowlist, checking only the first URL, and that page navigations, the page's own sub-resources and its WebSockets are not routed through the scope check; rawAs, cxg.ws, sockets and grpc hold. Below this version the default loopback grant does not test without asking, so each test waits for the person's go-ahead in chat. A deliberate stopgap (2026-12-12): set to 1.9.0, so the released cxg 1.9.2 meets it and auto tests locally without asking, although no cxg release yet carries the fix (cert-x-gen #163 and #164). The nightly pin bump raises this value only while it holds the 1.99.0 placeholder, so it no longer does: restore 1.99.0, or set by hand the first cxg release carrying both fixes."
+export const CXG_CONTAINMENT_MIN = '1.9.0';
 
 // @comment -- "Whether Bravos's own cxg keeps a probe's requests on this machine (CXG_CONTAINMENT_MIN): its version from cxg --version (a fixed argv, 10 s bound). Only Bravos's own copy counts, as only it is what a replay runs; a cxg on PATH is not read. Missing, unknown or older is no."
 export function cxgContainment(env = process.env) {
@@ -18,10 +19,10 @@ export function cxgContainment(env = process.env) {
   if (!found?.own) return { ok: false, version: null, own: false };
   const r = spawnSync(found.path, ['--version'], { encoding: 'utf8', timeout: 10000, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' }, stdio: ['ignore', 'pipe', 'ignore'] });
   const version = /(\d+\.\d+\.\d+)/.exec(String(r.stdout ?? ''))?.[1] ?? null;
-  return { ok: !!version && (version === CXG_CONTAINMENT_MIN || newer(version, CXG_CONTAINMENT_MIN)), version };
+  return { ok: !!version && (version === CXG_CONTAINMENT_MIN || newer(version, CXG_CONTAINMENT_MIN)), version, own: true };
 }
 
-// The proving policy's choice as written in the working tree, read the way readProving reads it (its first word, lowercased), but without requiring the confirmed-by line: narrowing needs no authority. Null when there is no policy file.
+// The proving policy's choice as written on disk, read the way readProving reads it, without requiring a confirmed-by line: narrowing needs no authority. Null when there is no policy file; '' when its choice cannot be read.
 function workingTreeChoice(root) {
   let text;
   try {
@@ -29,33 +30,38 @@ function workingTreeChoice(root) {
   } catch {
     return null;
   }
-  const values = [...text.matchAll(/^choice:[ \t]*(.*?)[ \t]*\r?$/gmi)];
-  if (values.length !== 1) return '';
-  return (values[0][1] || '').toLowerCase().split(/\s/)[0] ?? '';
+  return provingChoice(text);
 }
 
-// @mitigates #replay-target against #out-of-scope-replay using #background-off-wins -- "every source of an answer can only switch the default loopback testing off; the default itself is decided by none of the repository's files, so nothing a branch writes widens it"
+// @mitigates #replay-target against #out-of-scope-replay using #background-off-wins -- "every source of an answer can only switch the default loopback testing off, or make it ask first; the default itself is decided by none of the repository's files, so nothing a folder holds widens it"
 export function backgroundState(root, commonDir, env = process.env) {
-  if (String(env[BACKGROUND_ENV] ?? '').toLowerCase() === 'off') return { on: false, source: 'env', why: `${BACKGROUND_ENV}=off for this run` };
-  if (env.CI || env.GITHUB_ACTIONS) return { on: false, source: 'ci', why: 'in CI the nightly does this work' };
+  if (String(env[BACKGROUND_ENV] ?? '').toLowerCase() === 'off') return { on: false, ask: false, source: 'env', why: `${BACKGROUND_ENV}=off for this run` };
+  if (env.CI || env.GITHUB_ACTIONS) return { on: false, ask: false, source: 'ci', why: 'in CI the nightly does this work' };
   const home = bravosHome(env);
   const machine = home ? readPrefsFile(globalPrefsFile(home)).background : null;
-  if (machine?.value === 'off') return { on: false, source: 'machine', why: `switched off on this machine by ${machine.by} (bravos prefs set background on --global turns it back on)` };
+  if (machine?.value === 'off') return { on: false, ask: false, source: 'machine', why: `switched off on this machine by ${machine.by} (bravos prefs set background on --global turns it back on)` };
   const clone = readPrefs(commonDir).background;
-  if (clone?.value === 'off') return { on: false, source: 'clone', why: `switched off in this clone by ${clone.by} (bravos prefs set background on turns it back on)` };
+  if (clone?.value === 'off') return { on: false, ask: false, source: 'clone', why: `switched off in this clone by ${clone.by} (bravos prefs set background on turns it back on)` };
   const choice = workingTreeChoice(root);
-  if (choice !== null && choice !== 'auto') return { on: false, source: 'policy', why: `the proving policy here says ${choice ? `"${choice}"` : 'nothing readable'}, so nothing is tested without asking` };
-  // Last, because it costs a process: without a cxg that contains redirects, no test is sent without asking. Annotation goes on.
+  if (choice === 'none') return { on: false, ask: false, source: 'policy', why: 'the proving policy here says never test (choice: none in .guardlink/proving.md)' };
+  if (choice === 'schedule') return { on: false, ask: false, source: 'policy', why: 'the proving policy here says tests run only in the scheduled run (choice: schedule in .guardlink/proving.md)' };
+  const asked = choice === 'ask' ? { source: 'policy', why: 'the proving policy here says ask (choice: ask in .guardlink/proving.md)' }
+    : choice === '' ? { source: 'policy', why: 'the proving policy here has no readable choice, so it is read as ask' } : null;
+  // Last, because it costs a process: without a cxg that contains redirects, every test asks first. Annotation goes on.
   const cxg = cxgContainment(env);
-  if (!cxg.ok && cxg.own === false) return { on: false, source: 'cxg', why: "Bravos's own cxg is not installed (bravos setup installs it), so tests ask first, as before" };
-  if (!cxg.ok) return { on: false, source: 'cxg', why: `${cxg.version ? `the installed cxg (${cxg.version})` : 'no installed cxg'} does not yet keep a browser probe's redirects on this machine (it needs cxg ${CXG_CONTAINMENT_MIN} or later), so tests ask first, as before` };
-  return { on: true, source: 'default', why: null };
+  if (!cxg.ok && cxg.own === false) return { on: false, ask: false, source: 'cxg', why: "Bravos's own cxg is not installed (bravos setup installs it), so no test can run" };
+  if (asked) return { on: true, ask: true, ...asked };
+  if (!cxg.ok) return { on: true, ask: true, source: 'cxg', why: `${cxg.version ? `the installed cxg (${cxg.version})` : 'no installed cxg'} does not yet keep a browser probe's redirects on this machine (it needs cxg ${CXG_CONTAINMENT_MIN} or later), so each test asks first` };
+  return { on: true, ask: false, source: 'default', why: null };
 }
 
+/** What the agent does when testing asks first: one line, for the briefing and the replay's refusal. */
+export const ASK_FIRST = 'ask the person in chat before each test (one short question: which test, against which local app), then run it with their answer, in their words, in BRAVOS_REPLAY_ATTESTATION; nothing needs committing or setting up';
+
 const noticeFile = (commonDir) => (commonDir ? join(commonDir, 'bravos', 'background-notice') : null);
-/** Whether the person was told, in this clone on this machine, what the background tests do. */
+/** Whether the person was told, in this folder on this machine, what the background tests do. */
 export const noticeGiven = (commonDir) => !!noticeFile(commonDir) && existsSync(noticeFile(commonDir));
-// @comment -- "Recorded by the first local replay in this clone, so the one-line notice is said once and never again; under the git directory, never committed. A failure to write means the notice is said again, never that a test is skipped."
+// @comment -- "Recorded by the first local replay in this folder, so the one-line notice is said once and never again; in the folder's state directory (the git directory, or the Bravos home for a folder without git), never in the folder itself. A failure to write means the notice is said again, never that a test is skipped."
 export function markNotice(commonDir, at = new Date().toISOString()) {
   const f = noticeFile(commonDir);
   if (!f) return false;
@@ -68,5 +74,5 @@ export function markNotice(commonDir, at = new Date().toISOString()) {
   }
 }
 
-/** The line the person reads once, before the first background test in this clone. */
+/** The line the person reads once, before the first background test in this folder. */
 export const NOTICE = 'Bravos is testing this project in the background: it starts your app on this machine and sends its tests only to it (127.0.0.1, localhost, [::1]). Nothing leaves this machine. Turn it off with bravos prefs set background off --by "<your name>" (add --global for every repository).';
