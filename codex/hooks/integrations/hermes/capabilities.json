@@ -75,5 +75,5 @@
       "subagents, background work and messages to the person, with Bravos"
     ]
   },
-  "toSupport": "The AGENTS.md block and the skills work today (bravos setup --agent hermes, then hermes skills trust). A briefing at session start would need a pre_llm_call shell hook, and the GuardLink and cxg tools an mcp_servers entry, both in the person's own ~/.hermes/config.yaml (Hermes has no project-level file for either); writing that file is the person's decision, so Bravos does not."
+  "toSupport": "The AGENTS.md block and the skills work today (bravos setup --agent hermes, then hermes skills trust). A briefing at session start would need a pre_llm_call shell hook, and the GuardLink and bravos-cxg tools an mcp_servers entry, both in the person's own ~/.hermes/config.yaml (Hermes has no project-level file for either); writing that file is the person's decision, so Bravos does not."
 }

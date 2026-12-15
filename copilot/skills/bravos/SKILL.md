@@ -55,7 +55,7 @@ description: "Start here in any repo bravos is installed in: reads the security 
 ## Done when
 
 - The user knows the three states for what you reported: open vs mitigated or accepted, untested vs confirmed vs refuted, verified vs stale.
-- Every finding you mention names the tool that judged it (guardlink ci, the code graph, a cxg run) and what was not tested.
+- Every finding you mention names the tool that judged it (guardlink ci, the code graph, a bravos-cxg run) and what was not tested.
 - You named one next step and the skill that owns it.
 
 ## What it leaves for the next skill

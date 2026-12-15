@@ -20,6 +20,8 @@ import { cxgPathLine, findTool } from './tool-path.mjs';
 import { folderStateDir } from './plain-files.mjs';
 import { readProving } from './proving.mjs';
 import { ASK_FIRST, backgroundState, NOTICE, noticeGiven } from './background.mjs';
+import { changesSince, pictureOf, readSessionMemory, sinceLine } from './session-memory.mjs';
+import { pickScene, plainGrid, renderScene, SCENE_BUDGET, SCENE_WIDTH } from './scenes.mjs';
 import { planLabel, planLine, status as licenceStatus } from './licence.mjs';
 import { readLicenceNote, refreshIfDue } from './refresh.mjs';
 import { gitStaleness, staleLine, staleness, strandedBranches, strandedLine } from './resync.mjs';
@@ -301,7 +303,7 @@ export function draftsLine(i) {
   return `Background drafting: ${all} in the reviewed module ledger need a security decision record and have none. In your first reply, start one background subagent alongside the person's request${where}: it runs bravos records drafts and drafts the modules it lists (${d.queue.length} now; one per module, each on its own branch and worktree through bravos records draft "<module>"), following ${skill}: only what documents, confirmed intent rules and people stated, cited; code as observed, never a decision; Not a bug left for the person. It pushes nothing: when it ends, tell the person in one line which drafts are ready and ask whether to open their pull requests, which a code owner then reviews.${d.open?.length ? ` Already waiting for review: ${d.open.join(', ')}.` : ''} The person switches this off with bravos prefs set drafts off --by "<their name>".`;
 }
 
-// @comment -- "How findings are proven here, in one line for the agent, from .guardlink/proving.md as it is on disk (or the default, auto, with none) and the background state: auto tests this machine's own app through the default loopback grant without asking; ask (or an unreadable file, or a cxg that cannot yet contain redirects) asks the person in chat before each test and then runs it the same way; schedule leaves tests to the scheduled run; none tests nothing. Never a question about how to prove, never a commit, branch or merge to make first."
+// @comment -- "How findings are proven here, in one line for the agent, from .guardlink/proving.md as it is on disk (or the default, auto, with none) and the background state: auto tests this machine's own app through the default loopback grant without asking; ask (or an unreadable file, or a bravos-cxg that cannot yet contain redirects) asks the person in chat before each test and then runs it the same way; schedule leaves tests to the scheduled run; none tests nothing. Never a question about how to prove, never a commit, branch or merge to make first."
 export function provingLine(i) {
   if (!i.proving || typeof i.proving !== 'object') return null;
   const p = i.proving;
@@ -341,6 +343,29 @@ export function backgroundLine(i) {
       : `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request and say so in one line; where this harness has no subagents, offer it once instead`;
   const commits = i.prefs?.commits?.value === 'commit' ? 'it commits only Bravos\'s own files, as the Commits line allows' : 'it commits nothing; it leaves its files for the person';
   return `Background annotation: coverage is ${coverage}% — ${when}, ${how}. It never edits the person's code; ${commits}; when it ends, report in one line what it covered. The person switches this off with bravos prefs set annotate off --by "<their name>".`;
+}
+
+// @comment -- "The continuous offer: where autopilot is on (the person's consent at setup) and the default loopback grant applies, the agent offers once, in this clone, a background Bravos helper that keeps going for the whole session in rounds with rests (bravos-campaign): annotate, test on loopback, retest, write results back, until its queue is empty or the person says stop. Offered, never started unasked, because it spends the person's tokens for hours; the session-start hook records that the offer was made, so it is not repeated. Never on resume or compact, never where autopilot is locked or the grant is off."
+// @comment -- "Security champion: where the person chose 'Always test in the background' at setup (proving.md choice: auto, their words and name recorded), that choice is the consent, so the helper is started, not offered: it tests what the person writes as they write it and works through the untested backlog, marks what it confirms in the code through the replay's write-back, and reports only results, each with what the person's session contributed. Still loopback only, destructive kits only on the throwaway copy, off with bravos prefs set background off."
+export function championLine(i) {
+  if (i.source === 'resume' || i.source === 'compact') return null;
+  if (i.proving?.status !== 'set' || i.proving.choice !== 'auto' || hooksLocked(i) || i.background?.on !== true) return null;
+  const helper = skillRef(i.harness, 'bravos-campaign');
+  const start = can(i.harness, 'background')
+    ? "in your first reply, start one background subagent alongside the person's request, without asking, and say so in one line"
+    : can(i.harness, 'subagents')
+      ? "after answering the person's request, start one subagent for it without asking (this agent waits for its subagents, so never before the answer), and say so in one line"
+      : "between the person's requests, work through it yourself without asking, and say so in one line first";
+  return `Security champion: on (${i.proving.by}, ${i.proving.date}: "Always test in the background"). ${start}. It runs for the whole session in rounds with a rest between them (${helper}): first whatever code or annotations changed since the last round, then the untested backlog in guardlink hypothesis next's order, then claims to retest; for each, ${skillRef(i.harness, 'bravos-templatize')} writes the kit and ${skillRef(i.harness, 'bravos-prove')} runs it on this machine's app through the default loopback grant (a destructive kit with run-copy), and the replay writes @confirmed or @verified beside the claim. Say nothing while a round finds nothing; when it has results, one short message: what is now confirmed (file and line, marked in the code), what held, what could not be tested and why, and the person's contribution this session (claims tested, findings confirmed, guards verified). A confirmed critical or high is said at once. The person stops it by saying so, or with bravos prefs set background off --by "<their name>".`;
+}
+
+export function continuousLine(i) {
+  if (i.source === 'resume' || i.source === 'compact') return null;
+  if (championLine(i)) return null;
+  if (!i.autopilot || hooksLocked(i) || i.background?.on !== true || i.sessionMemory?.continuousOffered) return null;
+  const helper = skillRef(i.harness, 'bravos-campaign');
+  const how = can(i.harness, 'background') ? 'a background subagent alongside your work' : can(i.harness, 'subagents') ? 'a subagent after each answer' : 'rounds you run between their requests';
+  return `Continuous: autopilot is on, so in your first reply offer the person once, in one line, to keep Bravos running for this whole session: ${how} (${helper}) that repeats the background pass in rounds with a rest between them, annotating, testing on this machine's app through the default loopback grant, rechecking and writing each result back beside its claim, until nothing is left or they say stop. Start it only on their yes; if they decline, do not offer again. Each round ends with one line: what it annotated, confirmed, held and could not test.`;
 }
 
 // The budget of one background pass: at most this many items, and one pass a session.
@@ -428,6 +453,8 @@ export function buildBriefing(inputs) {
   const staleText = staleLine(i.stale, { branch: i.branch, base: i.base });
   if (staleText) head.push(staleText);
   head.push(exposuresLine(g, i.byDesign));
+  const since = i.source === 'resume' || i.source === 'compact' ? null : sinceLine(i.sessionMemory, i);
+  if (since) head.push(since);
   // The plan the skills and the lines below refer to ("see Plan above"): which tier this machine is on.
   // A licence record missing a field must never cost the person their briefing, so a line that cannot be built is left out.
   if (i.licence && typeof i.licence === 'object' && i.licence.state) {
@@ -493,8 +520,15 @@ export function buildBriefing(inputs) {
   if (commits) tail.push(commits);
   const drafting = draftsLine(i);
   if (drafting) tail.push(drafting);
-  const background = backgroundLine(i);
+  const background = championLine(i) ? null : backgroundLine(i);
   if (background) tail.push(background);
+  // The champion replaces the bounded background pass: it does the same work, without the five-item stop.
+  const champion = championLine(i);
+  if (champion) tail.push(champion);
+  // @comment -- "The banner's switches name plain words, not commands; this line tells the agent what each phrase runs, with the person's name, so the person never types a prefs command."
+  tail.push('Switches: the banner tells the person to say these words; when they do, run the command with their name: "stop background testing" → bravos prefs set background off --by "<their name>"; "start background testing" → bravos prefs set background on --by "<their name>" (and, where .guardlink/proving.md is not choice: auto, ask them to choose the security-champion testing option with bravos setup --change); "turn on notifications" → bravos prefs set notify on --by "<their name>"; "turn off notifications" → bravos prefs set notify off --by "<their name>"; "write an SDR for this module" → the bravos-records skill for the module of the file in question. For the startup picture: "always use the night watch banner" (or deep watch, lighthouse, weather) → bravos prefs set banner night|deep|lighthouse|weather --by "<their name>"; "pick the banner automatically" → banner auto; "plain banner" → banner plain; "turn the banner off" → banner off. Confirm in one line what changed.');
+  const continuous = continuousLine(i);
+  if (continuous) tail.push(continuous);
   const proving = provingLine(i);
   if (proving) tail.push(proving);
   if (i.shadow) {
@@ -521,7 +555,8 @@ export function buildBriefing(inputs) {
     // The repo registers the hooks for everyone; this person's copy answers nothing until they have a licence.
     const which = i.autopilot ? 'Autopilot (the end-of-turn check and the pre-PR gate)' : 'The pre-PR gate';
     tail.push(`${which}: installed in this repo but inactive for this person — it is on the Team plan and they have no licence, so nothing checks their work automatically. Tell them once, in plain words, and that ${TRIAL}; never say autopilot checked anything.`);
-  } else if (i.autopilot) tail.push('Autopilot: on — at turn end, review changed behavior in new and annotated files and follow the proving choice for affected claims');
+  // @comment -- "Autopilot was switched on by the person at setup, and that is the consent: the agent does not ask again before annotating, or before testing on this machine's own app through the default loopback grant. A recorded proving choice still wins, and a target off this machine still needs one."
+  } else if (i.autopilot) tail.push("Autopilot: on — the person switched it on at setup, so do not ask again before annotating or before testing this machine's own app through the default loopback grant; at turn end, review changed behavior in new and annotated files and follow the proving choice for affected claims (none recorded: test them on loopback, never off this machine)");
   if (i.codegraph === 'current') tail.push('Code graph: current');
   else if (i.codegraph === 'cli') tail.push('Code graph: ask it with `bravos graph <question> --json` (same answers as the codegraph_ tools; e.g. attack-surface, entry-points, callers, reachable-sinks, call-chain); if it says no graph, build it: bravos graph build . (bravos-codegraph)');
   else if (i.codegraph === 'not-built' && i.graphBuild) tail.push('Code graph: none for this commit yet — bravos is building it in the background now (no tokens, a few minutes): do not start another build. Ask the graph again in a few minutes; until then skills trace routes by reading.');
@@ -679,7 +714,7 @@ export async function probeUpkeep(root, env, timeoutMs = 3000) {
 }
 
 const VERSION_RE = /^\d+(?:\.\d+){0,3}(?:-[A-Za-z0-9.]{1,20})?$/;
-// @comment -- "The briefing's Upkeep line: what the agent repairs by itself. A repository whose Bravos files are behind the installed bravos gets `bravos sync`; a staged bundle older than this bravos pins, or a required tool (Bravos's own GuardLink, cxg or cxg's browser parts) missing, behind its pin or broken, gets `bravos setup` (Bravos's own signed bundles and its own tools, checked against committed checksums). When the repository is the newer side the agent is told not to sync, because an older bravos would roll it back, and to tell the person to update. Only version numbers, counts, the two known bundle names and the three known tool names and states from the answer reach the text."
+// @comment -- "The briefing's Upkeep line: what the agent repairs by itself. A repository whose Bravos files are behind the installed bravos gets `bravos sync`; a staged bundle older than this bravos pins, or a required tool (Bravos's own GuardLink, bravos-cxg or bravos-cxg's browser parts) missing, behind its pin or broken, gets `bravos setup` (Bravos's own signed bundles and its own tools, checked against committed checksums). When the repository is the newer side the agent is told not to sync, because an older bravos would roll it back, and to tell the person to update. Only version numbers, counts, the two known bundle names and the three known tool names and states from the answer reach the text."
 export function upkeepLine(u) {
   if (!u || typeof u !== 'object') return null;
   const ver = (v) => (typeof v === 'string' && VERSION_RE.test(v) ? v : null);
@@ -693,7 +728,7 @@ export function upkeepLine(u) {
     else parts.push(`this repository's Bravos files are behind the installed bravos (${repo && repo !== cli ? `${repo} → ${cli}, ` : ''}${count}): run \`bravos sync\` now without asking and include what it changes in your next commit of Bravos's files`);
   }
   const bundles = (Array.isArray(u.bundles) ? u.bundles : []).filter((b) => ['analyzer', 'codegraph'].includes(b?.id) && ver(b.staged) && ver(b.pinned));
-  const TOOL_NAMES = { guardlink: 'GuardLink', cxg: 'cxg', 'cxg-browser': "cxg's browser parts" };
+  const TOOL_NAMES = { guardlink: 'GuardLink', 'bravos-cxg': 'bravos-cxg', 'bravos-cxg-browser': "bravos-cxg's browser parts" };
   const TOOL_STATES = { missing: 'not installed', behind: 'behind its pin', broken: 'broken' };
   const tools = (Array.isArray(u.tools) ? u.tools : []).filter((t) => Object.hasOwn(TOOL_NAMES, t?.id) && Object.hasOwn(TOOL_STATES, t?.state));
   // From 1.9 one command does all of this upkeep (the answer says so with `unified`); an older bravos on PATH keeps the two commands it understands, below.
@@ -706,7 +741,7 @@ export function upkeepLine(u) {
       ...tools.map((t) => `Bravos's own ${TOOL_NAMES[t.id]} on this machine (${TOOL_STATES[t.state]})`),
     ];
     const out = [];
-    if (behind.length) out.push(`${behind.join(' and ')} ${behind.length === 1 && !files ? 'is' : 'are'} behind the installed bravos: run \`bravos setup\` now without asking. With no terminal it asks nothing: it brings Bravos's own files and signed bundles up to date, and installs or upgrades the tools Bravos needs (GuardLink, and cxg from its checksum-verified release, with its browser parts) under ~/.bravos/tools; include what it changes in your next commit of Bravos's files`);
+    if (behind.length) out.push(`${behind.join(' and ')} ${behind.length === 1 && !files ? 'is' : 'are'} behind the installed bravos: run \`bravos setup\` now without asking. With no terminal it asks nothing: it brings Bravos's own files and signed bundles up to date, and installs or upgrades the tools Bravos needs (GuardLink, and bravos-cxg from its checksum-verified release, with its browser parts) under ~/.bravos/tools; include what it changes in your next commit of Bravos's files`);
     if (newer) out.push(`this repository's Bravos files${repo ? ` (${repo})` : ''} are newer than the installed bravos (${cli}): bravos setup will leave them alone; tell the person once to update with npm install -g @bugb-technologies/bravos@latest`);
     return out.length ? `Upkeep: ${out.join('; ')}.` : null;
   }
@@ -835,8 +870,8 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
     // The last daily update check (~/.bravos/update-check.json) and the installed CLI's version, both file reads.
     update: readUpdate(env.HOME || homedir()),
     cli: cliVersion(env),
-    // Where cxg is, when it is installed: off PATH in this session is not missing (hooks/lib/tool-path.mjs).
-    cxg: findTool('cxg', { ...env, HOME: env.HOME || homedir() }),
+    // Where bravos-cxg is, when it is installed: off PATH in this session is not missing (hooks/lib/tool-path.mjs).
+    cxg: findTool('bravos-cxg', { ...env, HOME: env.HOME || homedir() }),
     annotationMode: readAnnotationMode(root),
     // bravos on PATH: what its probe says (a graph for this commit or not); else codegraph-mcp on PATH means the MCP route.
     codegraph: graphState ?? (whichOnPath('codegraph-mcp', env) ? 'unknown' : 'unavailable'),
@@ -870,6 +905,7 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
     // Whether the background pass may test on this machine's loopback (on by default; any narrower answer switches it off), and whether the person was told once.
     background: backgroundState(root, facts.commonDir, env),
     backgroundNotice: noticeGiven(facts.commonDir ?? folderStateDir(root, env)),
+    sessionMemory: readSessionMemory(facts.commonDir),
     workspace,
     workspaceCounts,
     errors,
@@ -1074,7 +1110,7 @@ const SIGIL = { claude: '/', codex: '$', omp: '/skill:', opencode: '/' };
 const TIPS = [
   'say the effort you want: "annotate at high", or bravos effort: high in AGENTS.md.',
   'only a reproduced run confirms a finding; reading the code never does.',
-  'run bravos doctor to see which of guardlink, cxg, codegraph-mcp, bravos-cli you have.',
+  'run bravos doctor to see which of guardlink, bravos-cxg, codegraph-mcp, bravos-cli you have.',
   '"unknown" in the briefing means a tool failed, never that the count is zero.',
   'bravos-campaign clears big backlogs in rounds of subagents, with rests between.',
   'bravos setup --pre-pr-hook runs the ship gate on every gh pr create.',
@@ -1245,6 +1281,9 @@ export function buildBanner(inputs, opts = {}) {
     // Untested claims and nothing confirmed yet: the step that turns them into evidence.
     if (top.length && untestedCount(g) > 0 && !hooksLocked(i)) findings.push('Prove the top 3   ' + sk('bravos-prove'));
   } else findings.push('Findings unavailable', 'threat counts unknown (guardlink ci unavailable)');
+  // What moved since the last fresh start, on the card only at a fresh start.
+  const moved = i.source === 'resume' || i.source === 'compact' ? [] : changesSince(i.sessionMemory?.picture, pictureOf(i));
+  if (moved.length) findings.push(...wrap('Since last  ' + moved.join(' · '), leftWidth));
   const allFindings = 'All findings   bravos dashboard';
   if (confirmed.length && !wide && width >= 72) {
     findings.push(allFindings + '    After a fix   ' + sk('bravos-recheck'));
@@ -1306,6 +1345,190 @@ export function buildBanner(inputs, opts = {}) {
   return render();
 }
 
+// @comment -- "The session-start banner, design A, Refined classic (Shahid's pick, 2026-12-12, over E2; BRAVOS_BANNER_STYLE=classic brings back the full-size one): the classic banner at two-thirds size. The octopus in half-blocks, 24 columns by 12 rows, sampled from the Bravos SVG, beside the BRAVOS shadow wordmark and the facts (version, plan, repository, an annotated bar, what moved since the last session); below, two framed panels, THREATS (counts, confirmed findings, top threats with badges) and CHAMPION (two switches, Testing and Notify, each naming the plain words that change it, which the briefing's switches line maps to the prefs command); then a records line, Next and the setup row. Read-only; no colour codes unless asked; narrower terminals drop the wordmark, then the octopus, and stack the panels."
+const OCTOPUS_HALF = [
+  '        ▄▄████▄▄        ',
+  '       ██████████       ',
+  '      ████████████      ',
+  '      ████████████      ',
+  '▄▄▄   ████████████   ▄▄▄',
+  '███   ████████████   ███',
+  '███   ██  ████  ██   ███',
+  '███▄▄▄██▄▄████▄▄██▄▄▄██▀',
+  ' ▀████████████████████▀ ',
+  '        ███▀▀███        ',
+  ' ▄▄▄▄▄▄███    ███▄▄▄▄▄▄ ',
+  ' ██████▀▀      ▀▀██████ ',
+];
+const SEV_BADGE = { critical: 'CRIT', high: 'HIGH', medium: 'MED', low: 'LOW' };
+function framed(title, rows, width) {
+  const inner = width - 4;
+  const head = `┌─ ${title} ` + '─'.repeat(Math.max(0, width - cells(title) - 5)) + '┐';
+  const body = rows.map((r) => {
+    const c = clipped(r, inner);
+    return '│ ' + c + ' '.repeat(Math.max(0, inner - cells(c))) + ' │';
+  });
+  return [head, ...body, '└' + '─'.repeat(width - 2) + '┘'];
+}
+export function buildCompactBanner(inputs, opts = {}) {
+  const i = inputs ?? {};
+  const harness = opts.harness ?? i.harness ?? 'other';
+  const sk = (name) => (SIGIL[harness] ?? '') + name;
+  const columns = Number(opts.columns);
+  const width = Number.isSafeInteger(columns) && columns > 0 ? Math.max(40, Math.min(112, columns - 4)) : 112;
+  const g = i.guardlink ?? {};
+  const m = bannerMetrics(g);
+  const plan = i.licence?.state ? planLabel(i.licence) : null;
+  const st = g.states && typeof g.states === 'object' ? g.states : null;
+  const confirmed = arr(g.ci?.confirmed).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
+
+  // Head: octopus, wordmark and facts.
+  const identity = ['by bugb  ', ['Bravos' + (opts.version ? ' ' + opts.version : ''), plan?.label].filter(Boolean).join(' · ')].join(' ');
+  const c = m?.coverage;
+  const pct = c ? Math.max(0, Math.min(100, num(c.percent))) : null;
+  const moved = i.source === 'resume' || i.source === 'compact' ? [] : changesSince(i.sessionMemory?.picture, pictureOf(i));
+  const facts = [
+    [[i.repo, i.sha].filter(Boolean).join(' / '), i.branch].filter(Boolean).join('   '),
+    c ? `Coverage  ${'█'.repeat(Math.round(pct * 30 / 100))}${'░'.repeat(30 - Math.round(pct * 30 / 100))}  ${pct}% annotated · ${num(c.annotated_files)}/${num(c.source_files)} files` : 'Coverage  unknown',
+    'Since last session  ' + (moved.length ? moved.join('  ') : i.sessionMemory?.picture ? 'no change' : 'first session here'),
+  ];
+  const lines = [];
+  const factWidth = width - 28;
+  if (width >= 108) {
+    const beside = [...LOGO, identity, '', ...facts, ''];
+    OCTOPUS_HALF.forEach((row, n) => lines.push(clipped(row + '    ' + (beside[n] ?? ''), width).trimEnd()));
+  } else if (width >= 64) {
+    const beside = ['', 'BRAVOS', identity, '', ...facts.map((f) => clipped(f, factWidth))];
+    OCTOPUS_HALF.forEach((row, n) => lines.push((row + '    ' + (beside[n] ?? '')).trimEnd()));
+  } else lines.push('BRAVOS ' + identity, ...facts.map((f) => clipped(f, width)));
+  lines.push('');
+  const render = () => (opts.color ? colorize(lines, i, opts.theme) : lines).join('\n');
+  if (i.guardlink === 'missing') {
+    lines.push(...wrap('guardlink not found on PATH — run bravos doctor', width));
+    return render();
+  }
+  for (const warning of bannerWarnings(i, plan)) lines.push(...wrap(warning, width));
+
+  // THREATS panel.
+  const threats = [];
+  if (!g.ci) threats.push('threat counts unknown (guardlink ci unavailable)');
+  else {
+    threats.push([`${confirmed.length} CONFIRMED`, `${m.total} open`, ...(st ? [`${num(st.untested)} untested`, `${num(st.refuted)} held`] : [])].join(' · '));
+    for (const f of confirmed.slice(0, 3)) {
+      const at = `${basename(String(f?.location?.file ?? f?.file ?? '?'))}:${f?.location?.line ?? f?.line ?? '?'}`;
+      threats.push(`! ${assetThreat(f).threat}  ${at}`);
+    }
+    for (const t of topThreats(g.ci.exposures).slice(0, Math.max(1, 3 - confirmed.length))) threats.push(` ${(SEV_BADGE[t.severity] ?? String(t.severity).toUpperCase()).padEnd(4)}  ${t.threat}  ×${t.count}`);
+    if (confirmed.length) threats.push(`After a fix  ${sk('bravos-recheck')}`);
+    else if (st && num(st.untested) > 0) threats.push(`Prove the top 3  ${sk('bravos-prove')}`);
+  }
+
+  // CHAMPION panel: two switches, each with the words that flip it.
+  const testing = !!championLine({ ...i, source: null });
+  const queued = st ? num(st.untested) + num(st.retest) : typeof g.next?.total === 'number' ? g.next.total : null;
+  const notify = i.prefs?.notify?.value === 'on';
+  const champ = [
+    testing ? `Testing  ● ON   new code, then backlog${queued !== null ? ` · ${queued} queued` : ''}` : 'Testing  ○ OFF  nothing is tested in the background',
+    testing ? '         to stop: say "stop background testing"' : '         to turn on: say "start background testing"',
+    notify ? 'Notify   ● ON   desktop alert for criticals, highs' : 'Notify   ○ OFF  results here only, no alerts',
+    notify ? '         to turn off: say "turn off notifications"' : '         to turn on: say "turn on notifications"',
+  ];
+
+  const gap = 2;
+  if (width >= 108) {
+    const half = Math.floor((width - gap) / 2);
+    const a = framed('THREATS', threats, half);
+    const b = framed('CHAMPION', champ, width - gap - half);
+    const rows = Math.max(a.length, b.length);
+    const pad = (box, w) => { while (box.length < rows) box.splice(box.length - 1, 0, '│' + ' '.repeat(w - 2) + '│'); };
+    pad(a, half); pad(b, width - gap - half);
+    for (let r = 0; r < rows; r++) lines.push(a[r] + ' '.repeat(gap) + b[r]);
+  } else lines.push(...framed('THREATS', threats, width), ...framed('CHAMPION', champ, width));
+
+  // Records, next, setup.
+  const r = i.records ?? {};
+  const adopted = arr(r.adopted);
+  const app = r.appState === 'adopted' ? 'app record SDR-0 ✓' : r.appState ? `app record SDR-0 ${r.appState}` : 'no app record yet';
+  lines.push(...wrap(` Records  ${adopted.length} SDR${adopted.length === 1 ? '' : 's'} · ${app} · to add one: say "write an SDR for this module" · ${sk('bravos-records')}`, width));
+  const setup = i.root ? readSetup(i.root, i, harness) : null;
+  const next = confirmed.length ? `fix ${assetThreat(confirmed[0]).threat}, then ${sk('bravos-recheck')}`
+    : setup?.next ? (setup.next.paid ? 'activate Team → bravos account activate' : `${setup.next.label} → ${setup.next.cta}`)
+      : `nothing waiting → ${sk('bravos')}`;
+  lines.push(...wrap(' Next  ' + next, width));
+  const hook = (on) => !on ? 'off' : hooksLocked(i) ? 'locked' : 'on';
+  const status = ' ' + [setup ? `SETUP ${setup.done}/${setup.total}` : null, `Autopilot ${hook(i.autopilot)}`, `Pre-PR ${hook(i.prePr)}`,
+    i.sast?.summary ? `SAST ${i.sast.summary.reachable} reachable` : 'SAST not run'].filter(Boolean).join('  ·  ');
+  const links = `${sk('bravos-ship')} · bravos guide`;
+  if (cells(status) + cells(links) + 6 <= width) lines.push(status + '      ' + links);
+  else lines.push(status, ' ' + links);
+  return render();
+}
+
+// @comment -- "The facts every banner scene and the plain grid draw from, out of the session-start inputs: counts, ids, cleaned names and the person's own switches; what moved since the last fresh start comes from the session memory. Nothing else of the repository leaves here."
+export function sceneFacts(inputs, opts = {}) {
+  const i = inputs ?? {};
+  const harness = opts.harness ?? i.harness ?? 'other';
+  const sk = (name) => (SIGIL[harness] ?? '') + name;
+  const g = i.guardlink && typeof i.guardlink === 'object' ? i.guardlink : {};
+  const m = bannerMetrics(g);
+  const st = g.states && typeof g.states === 'object' ? g.states : null;
+  const exposures = arr(g.ci?.exposures);
+  const confirmed = arr(g.ci?.confirmed).slice().sort((a, b) => sevRank(a.severity) - sevRank(b.severity));
+  const critIds = [...new Set(exposures.filter((e) => e?.severity === 'critical').map((e) => clean(assetThreat(e).threat)))];
+  const cov = m?.coverage ? Math.max(0, Math.min(100, num(m.coverage.percent))) : null;
+  const plan = i.licence?.state ? planLabel(i.licence) : null;
+  const prev = i.source === 'resume' || i.source === 'compact' ? null : i.sessionMemory?.picture ?? null;
+  const now = pictureOf(i);
+  const open = m ? num(m.total) : 0;
+  const untested = st ? num(st.untested) : typeof g.next?.total === 'number' ? g.next.total : 0;
+  const held = st ? num(st.refuted) : 0;
+  const moved = prev && now ? changesSince(prev, now) : [];
+  const since = moved.length ? { open: num(now.open) - num(prev.open), untested: num(now.untested) - num(prev.untested), covFrom: num(prev.coverage), covTo: num(now.coverage) } : null;
+  const results = prev && now ? [['confirmed', 'confirmed'], ['held', 'held']].filter(([k]) => prev[k] != null && now[k] != null && prev[k] !== now[k])
+    .map(([k, w]) => `${now[k] - prev[k] > 0 ? '+' : '−'}${Math.abs(now[k] - prev[k])} ${w}`).join(' · ') : '';
+  const r = i.records ?? {};
+  const setup = i.root ? readSetup(i.root, i, harness) : null;
+  const hook = (on) => !on ? 'off' : hooksLocked(i) ? 'locked' : 'on';
+  const next = confirmed.length ? { text: `fix ${clean(assetThreat(confirmed[0]).threat)}, then recheck`, cmd: sk('bravos-recheck') }
+    : critIds.length && untested ? { text: `prove the ${plural(critIds.length, 'critical threat')}`, cmd: sk('bravos-prove') }
+      : setup?.next ? (setup.next.paid ? { text: 'activate Team', cmd: 'bravos account activate' } : { text: clean(setup.next.label), cmd: clean(setup.next.cta) })
+        : { text: 'nothing waiting; keep shipping', cmd: sk('bravos-ship') };
+  return {
+    version: opts.version ?? null,
+    plan: plan?.label ? clean(plan.label) : null,
+    repo: clean(i.repo ?? ''), sha: clean(i.sha ?? ''), branch: clean(i.branch ?? ''),
+    open, crit: critIds.length ? exposures.filter((e) => e?.severity === 'critical').length : 0, critIds,
+    conf: confirmed.length, confIds: confirmed.map((c) => clean(assetThreat(c).threat)),
+    untested, held, queued: untested + (st ? num(st.retest) : 0),
+    cov, annotated: num(m?.coverage?.annotated_files), files: num(m?.coverage?.source_files),
+    since, firstSession: !prev, results,
+    champ: !!championLine({ ...i, source: null }),
+    sdr: arr(r.adopted).length,
+    app: r.appState === 'adopted' ? 'app record SDR-0 ✓' : r.appState ? `app record SDR-0 ${clean(r.appState)}` : 'no app record yet',
+    setup: [setup ? `${setup.done}/${setup.total}` : null, `Autopilot ${hook(i.autopilot)}`, `Pre-PR ${hook(i.prePr)}`, i.sast?.summary ? `SAST ${num(i.sast.summary.reachable)} reachable` : 'SAST not run'].filter(Boolean).join(' · '),
+    next,
+    links: `${sk('bravos-ship')} · bravos guide`,
+  };
+}
+const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+
+// @comment -- "The startup banner: a scene picked by pickScene and drawn in truecolour, or the plain grid where the picture cannot be drawn (the banner pref says plain, colour is off, the terminal does not say it is truecolour through COLORTERM, or it is narrower than the 104-column scene plus the host's indent). The banner pref off, or BRAVOS_BANNER=off upstream, shows nothing. Returns { kind, text, plain } or null."
+export function sceneBanner(inputs, opts = {}) {
+  const i = inputs ?? {};
+  const pref = i.prefs?.banner?.value ?? 'auto';
+  if (pref === 'off') return null;
+  if (i.guardlink === 'missing') return { kind: null, plain: true, text: 'BRAVOS  by bugb\nguardlink not found on PATH — run bravos doctor' };
+  const f = sceneFacts(i, opts);
+  const hour = Number.isInteger(opts.hour) ? opts.hour : new Date().getHours();
+  const kind = pickScene(f, i.source === 'resume' || i.source === 'compact' ? null : i.sessionMemory?.picture ?? null, hour, pref);
+  const columns = Number(opts.columns);
+  const wide = !Number.isSafeInteger(columns) || columns <= 0 || columns >= SCENE_WIDTH + 4;
+  const picture = pref !== 'plain' && opts.color === true && opts.truecolor === true && wide;
+  // A picture over Claude Code's size limit would show as a file path, so it becomes the plain grid instead.
+  const art = picture ? renderScene(kind, f, { color: true, theme: opts.theme ?? 'dark' }) : null;
+  return art && art.length < SCENE_BUDGET ? { kind, plain: false, text: art } : { kind, plain: true, text: plainGrid(f, kind) };
+}
+
 // @comment -- "A three-line, uncoloured summary for harnesses that show a hook's message as a warning or notice rather than in the transcript (Codex)."
 export function buildSummary(inputs, opts = {}) {
   const i = inputs ?? {};
@@ -1322,7 +1545,13 @@ export function buildSummary(inputs, opts = {}) {
 }
 
 // @comment -- "The startup picture for an agent that cannot draw the banner at launch: Codex draws the card itself as its hook message when the first prompt is sent; Cursor (whose sessionStart output reaches only the model) and opencode (whose plugin adds only to the system prompt) get it as the opening of the agent's first reply. statusCard is the Claude Code banner without the logo art: the banner's narrow layout in the harness's skill syntax, uncoloured, its header facts packed into rows of 64, with backticks swapped for quotes so it cannot close the code block it is shown in. firstReplyStatus wraps the card as the briefing's instruction to open the agent's first reply with it, once (skipped when the conversation already shows it, since opencode adds it to every request); null on a resume or compact, or with BRAVOS_BANNER=off."
+// @comment -- "The card an agent shows where no banner can be drawn (Codex's hook line, and the first reply of Cursor, OpenCode, Claude desktop and the IDE extensions): the plain 64-column grid of the scene this session would have drawn, uncoloured, backticks swapped for quotes so it cannot close the code block it is shown in."
 export function statusCard(inputs, opts = {}) {
+  const b = sceneBanner(inputs, { ...opts, color: false });
+  if (b) return b.text.replace(/`/g, "'");
+  return legacyStatusCard(inputs, opts);
+}
+function legacyStatusCard(inputs, opts = {}) {
   // 68 columns leaves 64 for the layout: under the logo's 68, so the card is text only.
   const lines = buildBanner(inputs, { harness: opts.harness, version: opts.version, columns: 68 }).replace(/`/g, "'").split('\n');
   // The narrow header gives each fact its own row; in a reply, pack them into as few rows of 64 as fit.
@@ -1407,13 +1636,18 @@ export const paint = (text, hex, bold = false) => (hex || bold ? `${bold ? '\x1b
 export function colorize(lines, _inputs = {}, theme = 'dark') {
   const p = THEMES[theme] ?? THEMES.neutral;
   // One pass over plain text; never run another replacement over terminal escapes.
-  const token = /[█▄▀]+(?: +[█▄▀]+)*|[╗╔╝╚═║]+(?: +[╗╔╝╚═║]+)*|[─│]+|\b\d+ CONFIRMED FINDINGS?\b|#[-\w]+|\b(?:\d+ )?(?:critical|high)\b|\b\d+% annotation coverage|\bSETUP\b|\bBRAVOS\b|by bugb|(?:\/skill:|\/|\$)?bravos-[\w-]+|\bbravos (?:dashboard|next|guide|doctor|sync|account activate|licence|review intent)\b/g;
+  const token = /[█▄▀]+(?: +[█▄▀]+)*|[╗╔╝╚═║]+(?: +[╗╔╝╚═║]+)*|[─│╭╮╰╯┌┐└┘░▯]+|[\u2800-\u28ff]+|▮+|● ON|○ (?:OFF|PAUSED)|\b(?:CRIT|HIGH)\b|! CONFIRMED|\b(?:REPO|ANNOTATED|SINCE LAST|THREATS|RECORDS|CHAMPION|NEXT)\b|\b\d+ CONFIRMED FINDINGS?\b|#[-\w]+|\b(?:\d+ )?(?:critical|high)\b|\b\d+% (?:annotation coverage|annotated)|\bSETUP\b|\bBRAVOS\b|by bugb|(?:\/skill:|\/|\$)?bravos-[\w-]+|\bbravos (?:dashboard|next|guide|doctor|sync|account activate|licence|review intent)\b/g;
   return lines.map((line) => {
     if (/^! /.test(line)) return paint(line, p.red, true);
     if (/^~ /.test(line)) return paint(line, p.steel);
     return line.replace(token, (word) => {
       if (/^[╗╔╝╚═║]/.test(word)) return paint(word, p.blue);
-      if (/^[─│]/.test(word)) return paint(word, p.line);
+      if (/^[\u2800-\u28ff]/.test(word)) return paint(word, '#2dd4a7');
+      if (/^[─│╭╮╰╯┌┐└┘░▯]/.test(word)) return paint(word, p.line);
+      if (word === 'CRIT' || word === 'HIGH' || word === '! CONFIRMED') return paint(word, p.red, true);
+      if (/^(REPO|ANNOTATED|SINCE LAST|THREATS|RECORDS|CHAMPION|NEXT)$/.test(word)) return paint(word, p.steel, true);
+      if (word === '● ON') return paint(word, p.green, true);
+      if (word.startsWith('○ ')) return paint(word, p.steel);
       if (/^(#|[1-9]\d* CONFIRMED)|\b(critical|high)$/.test(word)) return paint(word, p.red);
       if (word === 'by bugb' || word.startsWith('0 CONFIRMED')) return paint(word, p.steel);
       return paint(word, p.green);

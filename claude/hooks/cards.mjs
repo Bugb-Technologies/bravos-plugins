@@ -10,13 +10,15 @@ import { changedFiles, readWatch, snapshot, writeFastPath, writeWatch } from './
 import { audience } from './lib/audience.mjs';
 import { logWatchEvent } from './lib/snapshot.mjs';
 import { adoptedPrinciples, principlesForFile } from './lib/principles.mjs';
+import { decisionPromptLine, newDecisionChanges } from './lib/decision-changes.mjs';
+import { readLedger } from './lib/ledger.mjs';
 import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleHandover, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
 import { readBindingRecords } from './lib/records.mjs';
 import { readCoach } from './lib/coach.mjs';
 import { touchedFiles } from './lib/cards.mjs';
 import { preferBravosTools } from './lib/bravos-tools.mjs';
 
-// Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
+// Bravos's own guardlink and bravos-cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
 preferBravosTools();
 
 // @comment -- "The after-edit note about the company's security design principles: when the edited file matches the paths an adopted principle names, one line for the agent naming that principle and its statement, so it keeps to it while it works. Statements come from principles.md, fingerprint-checked, cleaned to one line and cut short."
@@ -137,11 +139,19 @@ async function main() {
       let state = session ? readSession(commonDir, session) : { read: {}, noRecord: {}, rules: {} };
       let dirty = false;
       if (session && prefs.nudge?.value !== 'off' && process.env.BRAVOS_RECORD_NUDGE !== 'off') {
-        const s = uncoveredFiles(root, files, state, records);
+        const ledger = readLedger(root, { records, review: false, files: [] });
+        const s = uncoveredFiles(root, files, state, records, ledger);
         if (s.files.length || s.modules.length) {
           state = s.state;
           dirty = true;
           recordNote = [s.modules.length ? moduleNudgeLine(s.modules) : '', s.files.length ? noRecordLine(s.files) : ''].filter(Boolean).join('\n');
+        }
+        // @comment -- "The decision check after the same edit, under the same switch: new claims about data, flows or boundaries, or new code that decides access, aimed at the record that covers the file (amend it?), a module the ledger marked optional, a new module, or code no module owns. Raised once per record or module per session, never a block (hooks/lib/decision-changes.mjs)."
+        const d = newDecisionChanges(root, files, state, { records, ledger });
+        if (d.changes.length) {
+          state = d.state;
+          dirty = true;
+          recordNote = [recordNote, decisionPromptLine(d.changes)].filter(Boolean).join('\n');
         }
       }
       // @comment -- "After every edit of a covered file, the enforced rules that bind it, for the agent to check its change against (ruleHandover), once per file per turn: a turn is one prompt where the agent has a prompt hook (the coach counts them), else a quarter of an hour. Not a card and not switched off with cards: it is how a rule keeps being checked after the first edit."

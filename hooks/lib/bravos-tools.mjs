@@ -1,4 +1,4 @@
-// @comment -- "Where Bravos keeps the tools it runs itself, and the environment that makes everything it starts use them: GuardLink (an exact-version npm dependency of the bravos package, linked here by bravos setup), cxg (the pinned release binary, its checksum verified, or a cargo build where no binary exists), and cxg's browser parts (a Python environment of Bravos's own with Playwright's Chromium). All of it sits under $BRAVOS_HOME/tools, never in the developer's own folders, so a guardlink or cxg the developer installed is neither touched nor preferred. The hooks' copy of src/bravos-tools.ts: dependency-free, file checks only, nothing is run."
+// @comment -- "Where Bravos keeps the tools it runs itself, and the environment that makes everything it starts use them: GuardLink (an exact-version npm dependency of the bravos package, linked here by bravos setup), bravos-cxg (the pinned release binary, its checksum verified, or a cargo build where no binary exists), and bravos-cxg's browser parts (a Python environment of Bravos's own with Playwright's Chromium). All of it sits under $BRAVOS_HOME/tools, never in the developer's own folders, so a guardlink, bravos-cxg or bravos-cxg the developer installed is neither touched nor preferred. The hooks' copy of src/bravos-tools.ts: dependency-free, file checks only, nothing is run."
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -41,8 +41,8 @@ export function readManifest(env = process.env) {
   }
 }
 
-// @comment -- "The environment for anything Bravos starts: its own tools folder first on PATH, so a hook, a replay or a script that runs guardlink or cxg by name gets Bravos's copy and never the developer's; CXG_PYTHON and PLAYWRIGHT_BROWSERS_PATH pointed at Bravos's own Python environment and Chromium when setup installed them, so cxg's browser runs use those. The Python folder itself is never put on PATH: python3 there would shadow the developer's for everything else a run starts."
-// @mitigates #own-tools against #tool-substitution using #own-tool-copies -- "Bravos's tools folder goes in front of PATH for every process it starts, so a guardlink or cxg earlier on the developer's PATH is not the one Bravos runs"
+// @comment -- "The environment for anything Bravos starts: its own tools folder first on PATH, so a hook, a replay or a script that runs guardlink or bravos-cxg by name gets Bravos's copy and never the developer's; CXG_PYTHON and PLAYWRIGHT_BROWSERS_PATH pointed at Bravos's own Python environment and Chromium when setup installed them, so bravos-cxg's browser runs use those. The Python folder itself is never put on PATH: python3 there would shadow the developer's for everything else a run starts."
+// @mitigates #own-tools against #tool-substitution using #own-tool-copies -- "Bravos's tools folder goes in front of PATH for every process it starts, so a guardlink or bravos-cxg earlier on the developer's PATH is not the one Bravos runs"
 export function withBravosTools(env = process.env) {
   const bin = toolsBin(env);
   const rest = String(env.PATH ?? '').split(delimiter).filter((d) => d && d !== bin);
@@ -52,7 +52,7 @@ export function withBravosTools(env = process.env) {
   return out;
 }
 
-// @comment -- "Puts Bravos's own tools in front for this process and everything it starts (process.env, in place). Each hook entry and each script Bravos runs as a program calls it first thing, so the bare guardlink and cxg calls throughout the hooks resolve to Bravos's copies. Named prefer…, never use…: these files are linted by the repository's own ESLint, and React's rules-of-hooks fails any call to a use* function outside a component (it broke a Next.js app's CI as useBravosTools)."
+// @comment -- "Puts Bravos's own tools in front for this process and everything it starts (process.env, in place). Each hook entry and each script Bravos runs as a program calls it first thing, so the bare guardlink and bravos-cxg calls throughout the hooks resolve to Bravos's copies. Named prefer…, never use…: these files are linted by the repository's own ESLint, and React's rules-of-hooks fails any call to a use* function outside a component (it broke a Next.js app's CI as useBravosTools)."
 export function preferBravosTools(env = process.env) {
   const next = withBravosTools(env);
   for (const k of ['PATH', 'CXG_PYTHON', 'PLAYWRIGHT_BROWSERS_PATH']) if (next[k] !== undefined) env[k] = next[k];

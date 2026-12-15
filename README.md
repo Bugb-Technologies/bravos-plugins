@@ -1,6 +1,6 @@
 # Bravos plugins
 
-Bravos 1.29.9 for the coding agent you already use. Each plugin carries the same 18
+Bravos 1.30.0 for the coding agent you already use. Each plugin carries the same 19
 skills and the guardlink MCP registration. The plugin ships hook scripts where
 supported; the session-start briefing loads by itself where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
@@ -10,12 +10,12 @@ shows threat and record cards after an edit.
 it does not bundle the GuardLink server executable. The plugin installer installs
 only the skills, hook scripts and MCP registration, not Bravos or its external
 CLIs. You install Bravos separately (`npm install -g @bugb-technologies/bravos`),
-then run `bravos setup`: it installs Bravos's own GuardLink and cxg under
-`~/.bravos/tools` (cxg from its release binary, checked against a pinned SHA-256),
+then run `bravos setup`: it installs Bravos's own GuardLink and bravos-cxg under
+`~/.bravos/tools` (bravos-cxg from its release binary, checked against a pinned SHA-256),
 which is what the hooks and the MCP launchers run. The code graph, when used, is a separate Bravos-managed bundle installed by
 `bravos setup` (or a manual `codegraph-mcp` on PATH); it is not bundled in the
 plugin. This plugin registers only GuardLink; repository setup can additionally
-register cxg and the code graph when installed.
+register bravos-cxg and the code graph when installed.
 
 **First, install the CLI** (Node 20 or newer). The skills drive it:
 
@@ -59,23 +59,23 @@ can reach these destinations (some features are optional):
   `gh`, if it is installed and signed in, to list open pull requests in your repository. The CI workflows `bravos setup --ci`
   writes run on GitHub Actions in your own repository.
 - **A test target you own:** `bravos-prove` and `bravos-recheck` send test
-  requests through cxg. Loopback by default; any other host only with a reviewed
+  requests through bravos-cxg. Loopback by default; any other host only with a reviewed
   `.guardlink/scope.yaml` and your own typed authorization naming it. Loopback
   includes `localhost`, `127.0.0.1` and `[::1]`; authorized targets can have any host.
 - **A model API, only if you agree:** GuardLink's optional model-provider defaults
   are `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`,
   `openrouter.ai` and `api.deepseek.com`. Local models and custom base URLs are
-  configurable. Bravos runs cxg for scans only and never asks it to generate probes
+  configurable. Bravos runs bravos-cxg for scans only and never asks it to generate probes
   with a model.
   The skill asks before it spends; requests can include code or threat-model context.
 - **Installing Bravos's own tools (`bravos setup`, which you or your agent run):**
   - GuardLink comes with the bravos package from `registry.npmjs.org`, which the
     session briefing also checks for Bravos updates.
-  - cxg's release binary comes from `github.com` (served from
+  - bravos-cxg's release binary comes from `github.com` (served from
     `release-assets.githubusercontent.com`) and is kept only if its SHA-256 matches
-    the pinned one. Where the release has no binary for your platform, cxg is built
+    the pinned one. Where the release has no binary for your platform, bravos-cxg is built
     with cargo from `crates.io`, `index.crates.io` and `static.crates.io`.
-  - cxg's browser parts, about 800 MB once per cxg release: the Python packages in
+  - bravos-cxg's browser parts, about 800 MB once per bravos-cxg release: the Python packages in
     Bravos's lock, each checked by SHA-256, from `pypi.org` and
     `files.pythonhosted.org`, and Playwright's Chromium from `cdn.playwright.dev`
     (or its mirror `playwright.download.prss.microsoft.com`). `BRAVOS_NO_FETCH`

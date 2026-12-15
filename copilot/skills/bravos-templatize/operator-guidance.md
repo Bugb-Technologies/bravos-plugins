@@ -1,8 +1,8 @@
 # Operator guidance for probes (this repository)
 
 Copy to `.guardlink/operator-guidance.md` and fill in each section from what the code actually does.
-The agent reads it before writing each JavaScript probe that `cxg scan` runs, so keep it factual and
-short. cxg never generates probes for this repository.
+The agent reads it before writing each JavaScript probe that `bravos-cxg scan` runs, so keep it factual and
+short. bravos-cxg never generates probes for this repository.
 
 ## Framework and routing
 <!-- e.g. Express 4 with routers mounted in src/server.ts; Next.js app router under app/api -->

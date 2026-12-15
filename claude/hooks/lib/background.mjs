@@ -10,12 +10,12 @@ import { newer } from './update-check.mjs';
 
 export const BACKGROUND_ENV = 'BRAVOS_BACKGROUND';
 
-// @comment -- "The first cxg release whose browser probes keep every request on the scope's hosts, redirects included. The cxg bot measured (2026-11-29, cxg 1.9.2 and main) that cxg.fetch and fetchAs follow a 302 off the allowlist, checking only the first URL, and that page navigations, the page's own sub-resources and its WebSockets are not routed through the scope check; rawAs, cxg.ws, sockets and grpc hold. Below this version the default loopback grant does not test without asking, so each test waits for the person's go-ahead in chat. A deliberate stopgap (2026-12-12): set to 1.9.0, so the released cxg 1.9.2 meets it and auto tests locally without asking, although no cxg release yet carries the fix (cert-x-gen #163 and #164). The nightly pin bump raises this value only while it holds the 1.99.0 placeholder, so it no longer does: restore 1.99.0, or set by hand the first cxg release carrying both fixes."
-export const CXG_CONTAINMENT_MIN = '1.9.0';
+// @comment -- "The first bravos-cxg release whose browser probes keep every request on the scope's hosts, redirects included. The bravos-cxg bot measured (2026-11-29, cxg 1.9.2 and main) that cxg.fetch and fetchAs follow a 302 off the allowlist, checking only the first URL, and that page navigations, the page's own sub-resources and its WebSockets are not routed through the scope check; rawAs, cxg.ws, sockets and grpc hold. bravos-cxg 2.0.0 is the first release carrying both fixes (cert-x-gen #163 and #164 are on bravos-scan), replacing the 1.9.0 stopgap. Below this version the default loopback grant does not test without asking, so each test waits for the person's go-ahead in chat."
+export const CXG_CONTAINMENT_MIN = '2.0.0';
 
-// @comment -- "Whether Bravos's own cxg keeps a probe's requests on this machine (CXG_CONTAINMENT_MIN): its version from cxg --version (a fixed argv, 10 s bound). Only Bravos's own copy counts, as only it is what a replay runs; a cxg on PATH is not read. Missing, unknown or older is no."
+// @comment -- "Whether Bravos's own bravos-cxg keeps a probe's requests on this machine (CXG_CONTAINMENT_MIN): its version from bravos-cxg --version (a fixed argv, 10 s bound). Only Bravos's own copy counts, as only it is what a replay runs; a bravos-cxg on PATH is not read. Missing, unknown or older is no."
 export function cxgContainment(env = process.env) {
-  const found = findTool('cxg', env, { fallback: false });
+  const found = findTool('bravos-cxg', env, { fallback: false });
   if (!found?.own) return { ok: false, version: null, own: false };
   const r = spawnSync(found.path, ['--version'], { encoding: 'utf8', timeout: 10000, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' }, stdio: ['ignore', 'pipe', 'ignore'] });
   const version = /(\d+\.\d+\.\d+)/.exec(String(r.stdout ?? ''))?.[1] ?? null;
@@ -47,11 +47,11 @@ export function backgroundState(root, commonDir, env = process.env) {
   if (choice === 'schedule') return { on: false, ask: false, source: 'policy', why: 'the proving policy here says tests run only in the scheduled run (choice: schedule in .guardlink/proving.md)' };
   const asked = choice === 'ask' ? { source: 'policy', why: 'the proving policy here says ask (choice: ask in .guardlink/proving.md)' }
     : choice === '' ? { source: 'policy', why: 'the proving policy here has no readable choice, so it is read as ask' } : null;
-  // Last, because it costs a process: without a cxg that contains redirects, every test asks first. Annotation goes on.
+  // Last, because it costs a process: without a bravos-cxg that contains redirects, every test asks first. Annotation goes on.
   const cxg = cxgContainment(env);
-  if (!cxg.ok && cxg.own === false) return { on: false, ask: false, source: 'cxg', why: "Bravos's own cxg is not installed (bravos setup installs it), so no test can run" };
+  if (!cxg.ok && cxg.own === false) return { on: false, ask: false, source: 'cxg', why: "Bravos's own bravos-cxg is not installed (bravos setup installs it), so no test can run" };
   if (asked) return { on: true, ask: true, ...asked };
-  if (!cxg.ok) return { on: true, ask: true, source: 'cxg', why: `${cxg.version ? `the installed cxg (${cxg.version})` : 'no installed cxg'} does not yet keep a browser probe's redirects on this machine (it needs cxg ${CXG_CONTAINMENT_MIN} or later), so each test asks first` };
+  if (!cxg.ok) return { on: true, ask: true, source: 'cxg', why: `${cxg.version ? `the installed bravos-cxg (${cxg.version})` : 'no installed bravos-cxg'} does not yet keep a browser probe's redirects on this machine (it needs bravos-cxg ${CXG_CONTAINMENT_MIN} or later), so each test asks first` };
   return { on: true, ask: false, source: 'default', why: null };
 }
 

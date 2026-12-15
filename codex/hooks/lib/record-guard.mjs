@@ -57,7 +57,7 @@ export function writeSession(commonDir, sessionId, state) {
 // ---------------------------------------------------------------------------------------------
 
 // @comment -- "The definitions file GuardLink reads (.guardlink/config.json names it, else any .guardlink/definitions.*). Read-only, bounded."
-function definitionsText(root) {
+export function definitionsText(root) {
   let names = [];
   try {
     const c = JSON.parse(readFileSync(join(root, '.guardlink', 'config.json'), 'utf8'));

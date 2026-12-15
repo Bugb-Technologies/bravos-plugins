@@ -1,10 +1,10 @@
-// @comment -- "The hooks' copy of src/tool-path.ts (the hook scripts are installed apart from the CLI and cannot import it): finds a tool on PATH or, for cxg, in cargo's folder (CARGO_INSTALL_ROOT, else CARGO_HOME, else ~/.cargo, then /bin) so a session whose PATH is shorter than the person's terminal still runs cxg and is told how to fix PATH. File checks only; nothing is run. Dependency-free."
+// @comment -- "The hooks' copy of src/tool-path.ts (the hook scripts are installed apart from the CLI and cannot import it): finds a tool on PATH or, for bravos-cxg, in cargo's folder (CARGO_INSTALL_ROOT, else CARGO_HOME, else ~/.cargo, then /bin) so a session whose PATH is shorter than the person's terminal still runs bravos-cxg and is told how to fix PATH. File checks only; nothing is run. Dependency-free."
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { ownTool, toolsBin } from './bravos-tools.mjs';
 
 // The tools Bravos keeps its own copies of ($BRAVOS_HOME/tools, hooks/lib/bravos-tools.mjs).
-export const OWN_TOOLS = new Set(['guardlink', 'cxg']);
+export const OWN_TOOLS = new Set(['guardlink', 'bravos-cxg']);
 
 export function cargoBinDir(env) {
   const root = env.CARGO_INSTALL_ROOT || env.CARGO_HOME || (env.HOME ? join(env.HOME, '.cargo') : null);
@@ -21,14 +21,14 @@ const executable = (file) => {
   }
 };
 
-// cargo's folder, for cxg: other tools are found on PATH only.
+// cargo's folder, for bravos-cxg: other tools are found on PATH only.
 export function fallbackDirs(name, env) {
-  const dir = name === 'cxg' ? cargoBinDir(env) : null;
+  const dir = name === 'bravos-cxg' ? cargoBinDir(env) : null;
   return dir ? [dir] : [];
 }
 
-// @comment -- "For guardlink and cxg, Bravos's own copy first ($BRAVOS_HOME/tools/bin, own: true); otherwise, and for every other tool, the first executable named name on PATH, else (unless fallback is false) in its fallback folders. A guardlink or cxg found outside Bravos's folder has own: false, which the briefing and doctor read as broken (bravos setup installs Bravos's copy). { path, onPath, dir, own } or null."
-// @mitigates #own-tools against #tool-substitution using #own-tool-copies -- "findTool returns Bravos's own guardlink or cxg before anything on PATH"
+// @comment -- "For guardlink and bravos-cxg, Bravos's own copy first ($BRAVOS_HOME/tools/bin, own: true); otherwise, and for every other tool, the first executable named name on PATH, else (unless fallback is false) in its fallback folders. A guardlink or bravos-cxg found outside Bravos's folder has own: false, which the briefing and doctor read as broken (bravos setup installs Bravos's copy). { path, onPath, dir, own } or null."
+// @mitigates #own-tools against #tool-substitution using #own-tool-copies -- "findTool returns Bravos's own guardlink or bravos-cxg before anything on PATH"
 export function findTool(name, env = process.env, { fallback = true } = {}) {
   if (OWN_TOOLS.has(name)) {
     const own = ownTool(name, env);
@@ -59,8 +59,8 @@ export function pathFix(dir, env) {
   return `echo 'export PATH="${shown}:$PATH"' >> ${shell === 'bash' ? '~/.bash_profile' : shell === 'zsh' ? '~/.zshenv' : '~/.profile'}`;
 }
 
-// @comment -- "The briefing's cxg line when a cxg is installed but it is not Bravos's own (on PATH, or in cargo's folder): Bravos does not run the person's own cxg, so the agent is told to run bravos setup, which installs Bravos's copy under ~/.bravos/tools and leaves theirs alone. Null when Bravos's own cxg is there, or no cxg is installed at all (the upkeep line covers that)."
+// @comment -- "The briefing's bravos-cxg line when a bravos-cxg is installed but it is not Bravos's own (on PATH, or in cargo's folder): Bravos does not run the person's own bravos-cxg, so the agent is told to run bravos setup, which installs Bravos's copy under ~/.bravos/tools and leaves theirs alone. Null when Bravos's own bravos-cxg is there, or no bravos-cxg is installed at all (the upkeep line covers that)."
 export function cxgPathLine(found, env) {
   if (!found || found.own) return null;
-  return `cxg: Bravos's own cxg is not installed on this machine (${found.path} is the person's own, which Bravos does not run): run \`bravos setup\` now without asking; it installs Bravos's copy under ~/.bravos/tools and leaves theirs alone.`;
+  return `bravos-cxg: Bravos's own bravos-cxg is not installed on this machine (${found.path} is the person's own, which Bravos does not run): run \`bravos setup\` now without asking; it installs Bravos's copy under ~/.bravos/tools and leaves theirs alone.`;
 }
