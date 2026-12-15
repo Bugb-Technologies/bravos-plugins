@@ -1,10 +1,10 @@
-# bravos starter scope for cxg scan — loopback only.
+# bravos starter scope for bravos-cxg scan — loopback only.
 #
 # Copy to .guardlink/scope.yaml. Tests of this machine's own app (loopback) need no scope file:
 # Bravos uses its own loopback-only scope. A run against a host that is not loopback needs that
 # host listed below and the person's authorization typed in the session that runs it. Bravos
 # reads this file as it is on disk; committing it is your own choice.
-# cxg reads it through `cxg scan --scope-file`; each field below is explained where it is set.
+# bravos-cxg reads it through `bravos-cxg scan --scope-file`; each field below is explained where it is set.
 #
 # This starter allows only the read-mostly methods, a small budget, and no disposable-host
 # grants, so destructive probe classes stay limited to a loopback target. Widening any of
@@ -14,7 +14,7 @@
 # the test. bravos never writes this line for them. Leave it empty until they do.
 authorization_attestation: ""
 
-# A strict bound: cxg refuses every method not listed, even with --destructive-ok. A test that
+# A strict bound: bravos-cxg refuses every method not listed, even with --destructive-ok. A test that
 # needs PUT, PATCH or DELETE needs them added here by the target's owner.
 method_allowlist: [GET, POST, HEAD, OPTIONS]
 
@@ -24,8 +24,8 @@ url_allowlist: []
 # Paths no run may touch, whatever the allowlist says.
 url_blocklist: []
 
-# Paths no run may touch without --destructive-ok. cxg replaces its built-in list with this one,
-# so it carries all nine of cxg's defaults; add to it, do not trim it. Single quotes keep each
+# Paths no run may touch without --destructive-ok. bravos-cxg replaces its built-in list with this one,
+# so it carries all nine of bravos-cxg's defaults; add to it, do not trim it. Single quotes keep each
 # backslash literal: in double quotes YAML reads \b as a backspace and the pattern matches nothing.
 destructive_patterns:
   - '/delete[-_]?all\b'

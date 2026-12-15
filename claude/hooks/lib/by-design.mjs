@@ -83,7 +83,7 @@ const verdictLabel = (v, changed, baseline) => {
   return changed && out === 'held' ? `guard held (retested after it changed since ${String(baseline).slice(0, 7)})` : `guard ${out}`;
 };
 
-// Whether a claim's recorded evidence shows an attacker identity succeeding (cxg's attacker_status, echoed into the ledger by the replay).
+// Whether a claim's recorded evidence shows an attacker identity succeeding (bravos-cxg's attacker_status, echoed into the ledger by the replay).
 const attackerSucceeded = (r) => r?.state === 'confirmed' && /\battacker_status=2\d\d\b/.test(String(r.outcome?.evidence ?? ''));
 
 /** Whether a confirmed by-design item may pass the gate: only when its guard has been shown to hold. */

@@ -175,6 +175,8 @@ const CONTAINERS = new Set(['src', 'app', 'apps', 'lib', 'libs', 'packages', 'se
 // Folders shared by every feature, never one themselves.
 const SHARED = new Set(['utils', 'util', 'helpers', 'common', 'shared', 'types', 'hooks', 'styles', 'test', 'tests', '__tests__', 'spec', 'assets', 'public', 'static', 'config', 'configs', 'constants', 'ui', 'layout', 'layouts', 'generated', 'node_modules', 'dist', 'build', 'vendor', 'fixtures', 'mocks', 'scripts', 'docs', 'migrations', 'i18n', 'locales', 'icons', 'images']);
 const SKIP_TOP = /^(\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|plugin\/|plugin-codex\/)/;
+/** Whether a file is outside what the module proposal reads: hidden folders, installed or built trees, and generated plugin copies. */
+export const outsideModules = (f) => SKIP_TOP.test(String(f ?? ''));
 // Generic security domains: a module named for one of these decides who can see or do something.
 const DOMAINS = /^(auth|authn|authz|login|signin|signup|sign-up|session|account|user|member|team|org|organisation|organization|tenant|role|permission|access|admin|billing|payment|invoice|checkout|subscription|plan|integration|webhook|oauth|sso|saml|token|api-key|apikey|key|secret|credential|upload|file|export|import|share|sharing|invite|invitation|setting|profile|notification|email|audit)$/;
 // Code that decides access or reaches outside, seen in a module's files.
@@ -253,6 +255,31 @@ export function documentSections(root) {
 
 const globSafe = (seg) => (/^[A-Za-z0-9_.\-]+$/.test(seg) ? seg : '*');
 
+// @comment -- "The feature a file belongs to, by the folder layout alone: past the containers (src, app, api …), the child of a holder (services/, apps/ …) whatever its name, a shared root's children; never a shared folder (utils, migrations, tests …), a dotted or underscored one, or a file at the top. The same rule the module proposal and the after-edit decision check use, so the two never name a feature differently. Returns { key, name, dir } (dir is the repository glob's folder) or null."
+export function featureOf(f) {
+  const parts = String(f ?? '').split('/');
+  let i = 0;
+  // Past the containers (src, app, api …); the child of a holder (service/, apps/ …) is the feature whatever its name, and a shared root's children count.
+  while (i < parts.length - 1 && (CONTAINERS.has(parts[i].toLowerCase()) || /^\(.*\)$|^\[.*\]$|^@/.test(parts[i]))) {
+    if (HOLDERS.has(parts[i].toLowerCase()) && i + 1 < parts.length - 1) { i++; break; }
+    i++;
+  }
+  if (i < parts.length - 1 && SHARED_ROOTS.has(parts[i].toLowerCase()) && i + 1 < parts.length - 1) i++;
+  if (i >= parts.length - 1) return null;
+  const seg = parts[i];
+  if (SHARED.has(seg.toLowerCase()) || seg.startsWith('.') || seg.startsWith('_')) return null;
+  const key = keyOf(seg);
+  if (!key) return null;
+  const dir = [...parts.slice(0, i).map(globSafe), seg].join('/');
+  if (!validGlob(`${dir}/**`)) return null;
+  return { key, name: titleOf(seg), dir };
+}
+
+/** Whether text holds code that decides access or reaches outside (the module proposal's DECIDES signal). */
+export const decidesAccess = (text) => DECIDES.test(String(text ?? ''));
+/** Whether a feature's name is one of the generic security domains (auth, billing, upload …). */
+export const securityDomain = (key) => DOMAINS.test(String(key ?? ''));
+
 // @comment -- "The first pass at modules, for the agent to review and a person to approve: features found from the folder layout (the first folder below src, app, api, routes and the like; the same name in several places is one feature with several paths, not one module per folder), each with its evidence: the stored documents' sections that name it, the threat-model assets its code carries claims about, and the code in it that decides access or reaches outside. A module is flagged as needing a record only with such evidence of security decisions or a name from the generic security domains; the rest are optional. Document sections that match no code are returned on their own, never invented into a module. The code graph's routes and auth boundary are not read here: on the Team plan the agent asks the graph and adjusts the list; without it, a feature split across folders with different names can show as two modules or be missed."
 export function proposeModules(root, opts = {}) {
   const files = (opts.files ?? repoFiles(root)).filter((f) => !SKIP_TOP.test(f) && !f.startsWith('.guardlink/'));
@@ -281,22 +308,10 @@ export function proposeModules(root, opts = {}) {
   for (const f of files) {
     if (DOC_FILE.test(f) || SPEC_FILE.test(f)) continue;
     if (generatedFile(f, head(f))) { generated++; continue; }
-    const parts = f.split('/');
-    let i = 0;
-    // Past the containers (src, app, api …); the child of a holder (service/, apps/ …) is the feature whatever its name, and a shared root's children count.
-    while (i < parts.length - 1 && (CONTAINERS.has(parts[i].toLowerCase()) || /^\(.*\)$|^\[.*\]$|^@/.test(parts[i]))) {
-      if (HOLDERS.has(parts[i].toLowerCase()) && i + 1 < parts.length - 1) { i++; break; }
-      i++;
-    }
-    if (i < parts.length - 1 && SHARED_ROOTS.has(parts[i].toLowerCase()) && i + 1 < parts.length - 1) i++;
-    if (i >= parts.length - 1) continue;
-    const seg = parts[i];
-    if (SHARED.has(seg.toLowerCase()) || seg.startsWith('.') || seg.startsWith('_')) continue;
-    const key = keyOf(seg);
-    if (!key) continue;
-    const dir = [...parts.slice(0, i).map(globSafe), seg].join('/');
-    if (!validGlob(`${dir}/**`)) continue;
-    const ft = features.get(key) ?? { key, name: titleOf(seg), dirs: new Set(), files: [] };
+    const fo = featureOf(f);
+    if (!fo) continue;
+    const { key, name, dir } = fo;
+    const ft = features.get(key) ?? { key, name, dirs: new Set(), files: [] };
     ft.dirs.add(`${dir}/**`);
     ft.files.push(f);
     features.set(key, ft);

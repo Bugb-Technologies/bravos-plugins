@@ -29,7 +29,7 @@ The full white-box assessment, in reading order: decisions first, then progressi
 
 ## 6. Findings
 
-<One block per finding, ordered by remediation priority: a "### F-01 — <who can do what to what>" heading, then the finding template's lines and sections (finding.md) one heading level down — **Status:** and **Severity:** lines, then #### headings for what the attacker needs, what we found, how it chains, impact, how to reproduce (cxg and by hand), what held, and the fix with how to check it.>
+<One block per finding, ordered by remediation priority: a "### F-01 — <who can do what to what>" heading, then the finding template's lines and sections (finding.md) one heading level down — **Status:** and **Severity:** lines, then #### headings for what the attacker needs, what we found, how it chains, impact, how to reproduce (bravos-cxg and by hand), what held, and the fix with how to check it.>
 
 ## 7. Remediation roadmap
 

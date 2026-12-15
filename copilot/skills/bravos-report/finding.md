@@ -43,11 +43,11 @@ Use this shape for a single-finding report, and for each finding inside an asses
 |---|---|---|---|
 <one row per identity: the attacker's, the controls (anonymous, read-only, another tenant), the setup-only admin>
 
-## Reproduce it with cxg
-1. Install: with Bravos, `bravos setup --tools` (its pinned cxg, a `cxg` command beside `bravos`, or `~/.bravos/tools/bin/cxg`); without Bravos, `cargo install cert-x-gen`. Add what the template needs, e.g. Python 3; `cxg --version`.
-2. The template: where it is; `cxg template validate <file>`.
+## Reproduce it with bravos-cxg
+1. Install: with Bravos, `bravos setup --tools` (its pinned bravos-cxg, a `bravos-cxg` command beside `bravos`, or `~/.bravos/tools/bin/cxg`); without Bravos, `cargo install cert-x-gen`. Add what the template needs, e.g. Python 3; `bravos-cxg --version`.
+2. The template: where it is; `bravos-cxg template validate <file>`.
 3. The environment variables it reads, one per line, with what each is.
-4. The exact command, e.g. `cxg scan --scope http://<host>:<port> --templates <file> --timeout 120 --output <name> --output-format json` (give the scope as a URL with its port).
+4. The exact command, e.g. `bravos-cxg scan --scope http://<host>:<port> --templates <file> --timeout 120 --output <name> --output-format json` (give the scope as a URL with its port).
 5. The expected output, quoted from a real run, with the line that proves it marked.
 
 ## Reproduce it by hand
@@ -71,4 +71,4 @@ Use this shape for a single-finding report, and for each finding inside an asses
 - **Status:** one of the four labels, word for word: `reproduced at runtime`, `control held at runtime`, `established by code or configuration review`, `suspected, awaiting validation`. The `## Evidence` section repeats it with the evidence ids; the top line may say "(see Evidence)". Never claim more than the cited ids support.
 - **Evidence ids** (`RUN-1/F-1`, `LED-…`, `EXP-…`) belong in the Evidence section, not in the prose. In the body, say "reproduced on our test server" and let the reader find the proof at the end.
 - **Commands are exact.** Real ports, real paths, real flag spellings, environment variables named. Tokens appear as `$WRITER`, never as values. Run each command, or say plainly which one was not run.
-- **The cxg reproduction** is a template the team can run unchanged. When the issue is proven by a script, turn the script into a cxg template (bravos-templatize) and replay it (bravos-prove, with the person's authorization) before you quote its output.
+- **The bravos-cxg reproduction** is a template the team can run unchanged. When the issue is proven by a script, turn the script into a bravos-cxg template (bravos-templatize) and replay it (bravos-prove, with the person's authorization) before you quote its output.

@@ -9,13 +9,13 @@ description: "Audit and write the repo's security CI: the bravos PR gate (valida
 
 - The user asks to add, fix or review security CI, a PR check or code-scanning upload.
 - bravos-schedule chose the nightly workflow.
-- An existing workflow calls guardlink or cxg, or interpolates pull-request text into a shell step.
+- An existing workflow calls guardlink or bravos-cxg, or interpolates pull-request text into a shell step.
 
 ## Do
 
 **Plan check first.** CI and nightly workflows are on the Team plan. Run `bravos licence --json` once per session (the briefing's `Plan:` line says the same); if `licensed` is false, tell the person in two sentences what this skill would do here and that it needs a Team licence — `bravos account activate` starts a 30-day trial with no card, or https://account.bugb.io/pricing — then stop, and do nothing else from this skill. A licence in grace still counts.
 
-1. Audit `.github/workflows/*.yml`. For each guardlink or cxg call, check every flag against that command's `--help`; a `guardlink diff` call with `--from`/`--to` flags is the known broken pattern, since diff takes one positional ref. Flag any `github.event.pull_request`, issue or comment field, or `github.head_ref`, expanded straight into a `run:` line: that text is attacker-controlled and runs as shell.
+1. Audit `.github/workflows/*.yml`. For each guardlink or bravos-cxg call, check every flag against that command's `--help`; a `guardlink diff` call with `--from`/`--to` flags is the known broken pattern, since diff takes one positional ref. Flag any `github.event.pull_request`, issue or comment field, or `github.head_ref`, expanded straight into a `run:` line: that text is attacker-controlled and runs as shell.
 2. Write bravos's workflows with `bravos setup --ci`: `bravos-pr-gate.yml` plus the nightly variants. Delete the nightly variant for the harness the team does not use. A workflow someone edited by hand is kept and reported; never overwrite it.
 3. Check the PR gate does what bravos-ship does: `guardlink validate .`, `guardlink lint . --since <base>` against the merge base, `guardlink diff <base> --fail-on-new --markdown` (passing when the PR body discloses new exposure in a Security gate section), a block on confirmed claims in changed files, and `guardlink sarif . --profile github -o guardlink.sarif` uploaded to code scanning.
 4. Fix what the audit found in workflows bravos did not write: replace a broken guardlink call with the form above, and pass event text through `env:` and quote it in the shell. Show each change to the user before committing it.
@@ -35,7 +35,7 @@ description: "Audit and write the repo's security CI: the bravos PR gate (valida
 
 ## Done when
 
-- Every guardlink and cxg call in the repo's workflows uses only flags that command has, and no workflow writes event text into a shell line.
+- Every guardlink and bravos-cxg call in the repo's workflows uses only flags that command has, and no workflow writes event text into a shell line.
 - `actionlint` (or a YAML parse) reports no error on any workflow you wrote or changed.
 - The user has the list of secrets and settings to add, and the change is in a pull request.
 

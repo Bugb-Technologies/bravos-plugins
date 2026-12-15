@@ -14,7 +14,8 @@
 // Text that sits on its own background (severity badges, key chips, the watch
 // header bar) is a fixed pair and is drawn from FIXED in every theme.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,17 +23,17 @@ export const THEMES = {
   // The original palette: for dark terminals.
   dark: {
     green: '#33d49d', blue: '#0360a2', light: '#f0f0f0', steel: '#55899e', red: '#ea1d1d',
-    slate: '#3b6779', amber: '#f0b429', line: '#2b4f5c', warm: '#ff9f5b', cool: '#51b2a9',
+    slate: '#3b6779', amber: '#f0b429', line: '#2b4f5c', warm: '#ff9f5b', cool: '#51b2a9', quiet: '#a9b6bb',
   },
   // For light terminals: every text colour at least 4.5:1 on white; borders 3:1.
   light: {
     green: '#0f7a55', blue: '#0360a2', light: null, steel: '#3f6576', red: '#c41616',
-    slate: '#4d6b78', amber: '#9a6400', line: '#7d98a3', warm: '#88441d', cool: '#006c67',
+    slate: '#4d6b78', amber: '#9a6400', line: '#7d98a3', warm: '#88441d', cool: '#006c67', quiet: '#5b6870',
   },
   // When the background is unknown: at least 3:1 on white and on black.
   neutral: {
     green: '#1e9a6c', blue: '#2f7fc1', light: null, steel: '#4f8296', red: '#e02424',
-    slate: '#5a7d8b', amber: '#b07a00', line: '#5a7d8b', warm: '#ad6131', cool: '#2c8980',
+    slate: '#5a7d8b', amber: '#b07a00', line: '#5a7d8b', warm: '#ad6131', cool: '#2c8980', quiet: '#6f7f87',
   },
 };
 
@@ -40,7 +41,7 @@ export const THEMES = {
 // deeper than the dark theme's text red so white on it keeps 4.5:1 (CRIT, HIGH).
 export const FIXED = {
   green: '#33d49d', blue: '#0360a2', light: '#f0f0f0', steel: '#55899e', red: '#dc1f1f',
-  slate: '#3b6779', amber: '#f0b429', line: '#2b4f5c', warm: '#ff9f5b', cool: '#51b2a9', ink: '#0e1b21', deep: '#1f3943', white: '#ffffff',
+  slate: '#3b6779', amber: '#f0b429', line: '#2b4f5c', warm: '#ff9f5b', cool: '#51b2a9', quiet: '#a9b6bb', ink: '#0e1b21', deep: '#1f3943', white: '#ffffff',
 };
 
 export const THEME_NAMES = ['dark', 'light', 'neutral'];
@@ -97,19 +98,55 @@ export function themeFromBackground(answer) {
   return lum > 0.5 ? 'light' : 'dark';
 }
 
+/** Claude Code's own theme (`theme` in ~/.claude.json, or in $CLAUDE_CONFIG_DIR): light* is light, dark* is dark, anything else null. Never throws. */
+export function claudeTheme(env = process.env) {
+  try {
+    const file = env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, '.claude.json') : join(env.HOME || homedir(), '.claude.json');
+    // The file also holds every project's history; past 32 MB it is not worth parsing for one key.
+    if (!existsSync(file) || statSync(file).size > 32 * 1024 * 1024) return null;
+    const t = String(JSON.parse(readFileSync(file, 'utf8'))?.theme ?? '').toLowerCase();
+    return t.startsWith('light') ? 'light' : t.startsWith('dark') ? 'dark' : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * On macOS, the system appearance: `defaults read -g AppleInterfaceStyle` prints "Dark" in
+ * dark mode and fails with "does not exist" in light mode. Anything else (not macOS, no
+ * `defaults` on PATH, a timeout, another error) is null. Bounded to one second; never throws.
+ */
+// @comment -- "Runs one fixed command, defaults read -g AppleInterfaceStyle, with no input from the repository, found on the caller's PATH, killed after a second; a failure is an unknown theme, never an error."
+export function systemAppearance(env = process.env, platform = process.platform, timeoutMs = 1000) {
+  if (platform !== 'darwin') return null;
+  try {
+    const out = execFileSync('defaults', ['read', '-g', 'AppleInterfaceStyle'], { env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' }, timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+    return /dark/i.test(out) ? 'dark' : null;
+  } catch (e) {
+    return e && e.status === 1 && /does not exist/i.test(String(e.stderr ?? '')) ? 'light' : null;
+  }
+}
+
 /**
  * Which theme to draw in, and why. In order: BRAVOS_THEME (light, dark or neutral;
  * auto or unset falls through), what the terminal answered (`detected`, watch only),
- * COLORFGBG, the choice saved by `bravos setup`, then neutral.
+ * COLORFGBG, the choice saved by `bravos setup` when it is light or dark ("not sure"
+ * falls through), Claude Code's own theme, the macOS system appearance, then neutral.
+ * A hook has no terminal to ask (OSC 11), so the banner follows the background at each
+ * new session, not mid-session.
  */
-// @comment -- "Theme choice in a fixed order: BRAVOS_THEME, the terminal's own answer (watch), COLORFGBG, the saved choice, then neutral; returns the theme and the reason so bravos doctor can say why"
-export function resolveTheme(env = process.env, detected = null) {
+// @comment -- "Theme choice in a fixed order: BRAVOS_THEME, the terminal's own answer (watch), COLORFGBG, the saved light or dark choice, Claude Code's theme, the macOS appearance, then neutral; returns the theme and the reason so bravos doctor can say why"
+export function resolveTheme(env = process.env, detected = null, { platform = process.platform, appearanceTimeoutMs = 1000 } = {}) {
   const asked = String(env.BRAVOS_THEME ?? '').toLowerCase();
   if (THEME_NAMES.includes(asked)) return { theme: asked, source: 'BRAVOS_THEME' };
   if (THEME_NAMES.includes(detected)) return { theme: detected, source: 'terminal' };
   const fgbg = themeFromColorFgBg(env.COLORFGBG);
   if (fgbg) return { theme: fgbg, source: 'COLORFGBG' };
   const saved = savedTheme(env);
-  if (saved) return { theme: saved, source: 'saved by bravos setup' };
+  if (saved === 'light' || saved === 'dark') return { theme: saved, source: 'saved by bravos setup' };
+  const claude = claudeTheme(env);
+  if (claude) return { theme: claude, source: "Claude Code's theme" };
+  const system = systemAppearance(env, platform, appearanceTimeoutMs);
+  if (system) return { theme: system, source: 'macOS appearance' };
   return { theme: 'neutral', source: 'default (background unknown)' };
 }

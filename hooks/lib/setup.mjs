@@ -36,7 +36,7 @@ export function readSetup(root, i = {}, harness = 'other') {
       // pass the gate (older ones) keep the earlier reading: any intent at all.
       // SDR-0, the application's own record, replaces the intake: once approved it counts, like a confirmed intent.
       on: (i.records?.appState === 'adopted') || (i.gate && typeof i.gate.open === 'boolean' ? i.gate.open : !!(i.intent?.status && i.intent.status !== 'none')),
-      label: i.intent?.status === 'draft' ? 'confirm what the app intends' : i.records?.appState ? 'approve the application\'s record (SDR-0)' : 'record what the app intends',
+      label: i.intent?.status === 'draft' ? 'confirm what the app intends' : i.records?.appState ? 'approve SDR-0, the application\'s record' : 'record what the app intends',
       // A draft with its questions on disk is the person's to review on the intake page; drafting again would not
       // confirm anything. With no intent at all, SDR-0 is the start (bravos records new --app); the intake only on request.
       cta: reviewable ? 'bravos review intent' : i.intent?.status === 'draft' ? skill('bravos-context', harness) : i.records?.appState ? 'bravos records show SDR-0' : 'bravos records new --app',
@@ -52,7 +52,7 @@ export function readSetup(root, i = {}, harness = 'other') {
     {
       id: 'coverage',
       on: Number.isFinite(coverage) && coverage >= 80,
-      label: `cover the code${Number.isFinite(coverage) ? ` (now ${coverage}%)` : ''}`,
+      label: `cover the code${Number.isFinite(coverage) ? `, now ${coverage}%` : ''}`,
       cta: skill('bravos-annotate', harness),
       unlocks: 'the agent sees the security facts of the files it touches; SAST reads them',
       how: `ask "annotate the uncovered files" (${skill('bravos-annotate', harness)}, or ${skill('bravos-campaign', harness)} for all of it)`,

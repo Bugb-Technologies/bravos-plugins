@@ -1,9 +1,10 @@
 // @comment -- "SessionStart hook entry (--global: the user-level copy, silent where the repo has its own bravos hook or no .guardlink/; --briefing prints only the briefing text, for a skill that runs it by hand): reads the hook payload from stdin (bounded wait, bad input ignored; source, and Antigravity's workspacePaths), awaits collect() (read-only guardlink, git and gh facts under a shared 20 s deadline) and, where autopilot is registered, the session-start snapshot of the working tree (.bravos/watch/turn-base), and prints one JSON envelope: the briefing as additionalContext for the model, plus on a fresh start a banner as systemMessage for the human (brand-coloured; for Codex, which draws it inline with the first prompt, the Bravos card uncoloured; for Gemini, uncoloured). With --harness agy it prints Antigravity's injectSteps instead; with --harness cursor, Cursor's { additional_context }, whose briefing asks the agent to open its first reply with the Bravos card, since Cursor shows a hook's output to nobody but the model. Always exits 0 so a session never fails to start."
+import { writeSessionMemory } from './lib/session-memory.mjs';
 import { closeSync, existsSync, openSync, realpathSync } from 'node:fs';
 import { WriteStream } from 'node:tty';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { autopilotRegistered, buildBanner, buildBriefing, collect, firstReplyStatus, inviteBriefing, inviteCard, readVersion, sessionHookRegistered, statusCard } from './lib/briefing.mjs';
+import { autopilotRegistered, buildBanner, buildBriefing, sceneBanner, collect, continuousLine, firstReplyStatus, inviteBriefing, inviteCard, readVersion, sessionHookRegistered, statusCard } from './lib/briefing.mjs';
 import { audience, inviteAllowed } from './lib/audience.mjs';
 import { displayMode } from './lib/display.mjs';
 import { sessionAnswer } from './lib/agent-io.mjs';
@@ -15,7 +16,7 @@ import { checkUpdates } from './lib/update-check.mjs';
 import { gitCommonDir } from './lib/prefs.mjs';
 import { preferBravosTools } from './lib/bravos-tools.mjs';
 
-// Bravos's own guardlink and cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
+// Bravos's own guardlink and bravos-cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
 preferBravosTools();
 
 const STDIN_WAIT_MS = 1000;
@@ -137,6 +138,8 @@ async function main() {
     // @comment -- "Starts the daily check for a newer Bravos in a detached process (hooks/lib/update-check.mjs); this session never waits on it, and the next prompt's coach or the next session reads its answer."
     checkUpdates({ env });
     text = buildBriefing(inputs);
+    // @comment -- "A fresh start remembers this session's security picture (hooks/lib/session-memory.mjs), so the next one can say what moved, and that the continuous offer was made when the briefing carried it. Resume and compact remember nothing: they continue a session already counted."
+    if (source === null || source === 'startup') writeSessionMemory(gitCommonDir(root, env), inputs, undefined, continuousLine(inputs) ? { continuousOffered: true } : {});
     // @comment -- "Where this surface does not draw a hook's message (Cursor, Antigravity, Claude Code's desktop app and IDE extensions: hooks/lib/display.mjs), the briefing asks the agent to open its first reply with the Bravos card."
     if (mode === 'reply') {
       const status = firstReplyStatus(inputs, { harness, env, version: readVersion(dirname(fileURLToPath(import.meta.url))) });
@@ -146,11 +149,17 @@ async function main() {
       const version = readVersion(dirname(fileURLToPath(import.meta.url)));
       // Gemini and Codex draw a hook's message as plain text, so they get no colour codes.
       const color = !env.NO_COLOR && env.BRAVOS_BANNER_COLOR !== 'off' && harness !== 'gemini' && harness !== 'codex';
-      // Which palette: BRAVOS_THEME, COLORFGBG, the choice saved by bravos setup, else neutral (hooks/lib/palette.mjs).
+      // Which palette: BRAVOS_THEME, COLORFGBG, a light or dark choice saved by bravos setup, Claude Code's theme, the macOS appearance, else neutral (hooks/lib/palette.mjs).
       const { theme } = resolveTheme(env);
       // @comment -- "Codex draws a hook's message inline as '↳ Hook ·' when the first prompt is sent, so it gets the Bravos card (the banner without the logo art), exact and uncoloured, and the agent is not asked to repeat it."
       // The leading newline puts the logo on its own lines: Claude Code prefixes the first line with "SessionStart:startup says:".
-      out.systemMessage = mode === 'hook-card' ? statusCard(inputs, { harness, version }) : '\n' + buildBanner(inputs, { harness, version, color, theme, columns: terminalColumns(env) });
+      // @comment -- "The compact banner is the default; BRAVOS_BANNER_STYLE=classic keeps the large logo."
+      // @comment -- "The scene banner (hooks/lib/scenes.mjs) is the default: a picture where the terminal says it is truecolour and wide enough, else the plain grid; BRAVOS_BANNER_STYLE=classic keeps the full-size logo banner. The banner pref off shows nothing."
+      const truecolor = /^(truecolor|24bit)$/i.test(env.COLORTERM ?? '') || env.BRAVOS_TRUECOLOR === '1';
+      const scene = env.BRAVOS_BANNER_STYLE === 'classic' ? null : sceneBanner(inputs, { harness, version, color, truecolor, theme, columns: terminalColumns(env) });
+      if (mode === 'hook-card') out.systemMessage = statusCard(inputs, { harness, version });
+      else if (env.BRAVOS_BANNER_STYLE === 'classic') out.systemMessage = '\n' + buildBanner(inputs, { harness, version, color, theme, columns: terminalColumns(env) });
+      else if (scene) out.systemMessage = '\n' + scene.text;
     }
   } catch (e) {
     text = `bravos briefing failed: ${e instanceof Error ? e.message : String(e)}`;
