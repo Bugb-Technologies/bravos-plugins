@@ -1,10 +1,10 @@
-// @comment -- "Security decision records: one Markdown document per module or feature under .guardlink/records/ (SDR-n-<module>.md), written by people, saying what was decided for that module, the rules that follow, why, and what looks like a bug but is not. A record binds agents only once a named person adopted it; each adoption (.guardlink/records-answers/<name>.json) carries the fingerprint of the text adopted, so a record changed afterwards reads as changed, not adopted. This one file holds the format, the fingerprint, the rule that turns adoptions into states, which record covers a file, and the check. It imports only the principles and context libraries beside it, so the CLI, the briefing and later the hooks and the gate all read records the same way."
+// @comment -- "Security decision records: one Markdown document per module or feature under .guardlink/records/ (SDR-n-<module>.md), written by people, saying what was decided for that module, the rules that follow, why, and what looks like a bug but is not. A record binds agents only once a named person adopted it; each adoption (.guardlink/records-answers/<name>.json) carries the fingerprint of the text adopted, so a record changed afterwards reads as changed, not adopted. This one file holds the format, the fingerprint, the rule that turns adoptions into states, which record covers a file, and the check. It imports only small libraries beside it (repo-files, secrets, draft-check, kinds), so the CLI, the briefing and later the hooks and the gate all read records the same way."
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { globMatch, oneLine, sha, treeReader, validGlob } from './principles.mjs';
-import { an, scanPaths, scanSecrets } from './context.mjs';
+import { globMatch, oneLine, sha, treeReader, validGlob } from './repo-files.mjs';
+import { an, scanPaths, scanSecrets } from './secrets.mjs';
 import { draftProblems } from './draft-check.mjs';
 import { KIND_IDS, parseKinds, suggestKinds } from './kinds.mjs';
 
@@ -13,7 +13,7 @@ export const ANSWERS_DIR = '.guardlink/records-answers';
 export const ANSWERS_SCHEMA = 'bravos.review-answers/v1';
 export const CHECK_SCHEMA = 'bravos.records-check/v1';
 export const ID = /^SDR-(?:0|[1-9][0-9]{0,3})$/;
-// @comment -- "SDR-0 is the application's own record (records new --app), replacing the intake page: what the whole application must always and never do. It binds like the company principles: the briefing gives its rules every session and the after-edit hook hands them over, but no edit is refused for it, a module record is still each module's own, and a pull request names an SDR-0 rule only when SDR-0's paths are narrower than every file (**)."
+// @comment -- "SDR-0 is the application's own record (records new --app): what the whole application must always and never do. It binds every change: the briefing gives its rules every session and the after-edit hook hands them over, but no edit is refused for it, a module record is still each module's own, and a pull request names an SDR-0 rule only when SDR-0's paths are narrower than every file (**)."
 export const APP_RECORD = 'SDR-0';
 export const appWide = (r) => r?.id === APP_RECORD;
 export const RULE_ID = /^R[1-9][0-9]?$/;
@@ -236,7 +236,7 @@ export function fingerprint(r) {
   return sha(JSON.stringify(fields.length ? [...base, fields] : base)).slice(0, 16);
 }
 
-// @comment -- "Every record file in .guardlink/records/, parsed, in id order. Read through the principles reader: regular files only, inside the repository after links are resolved, at most 1 MB each, so a planted link is skipped and never followed. A second file claiming an id already taken is reported on both."
+// @comment -- "Every record file in .guardlink/records/, parsed, in id order. Read through the repository reader (repo-files.mjs treeReader): regular files only, inside the repository after links are resolved, at most 1 MB each, so a planted link is skipped and never followed. A second file claiming an id already taken is reported on both."
 export function readRecords(reader) {
   // The module ledger (README.md) lives beside the records and is not one.
   const names = reader.list(RECORDS_DIR).filter((n) => n.endsWith('.md') && n !== 'README.md').slice(0, MAX_RECORDS);
@@ -518,7 +518,7 @@ export function recordExceptionFor(exceptions, record, rule, file, now = new Dat
 // The check
 // ---------------------------------------------------------------------------------------------
 
-// @comment -- "The check that every record is well formed and that what binds agents is what was approved: the text on the default branch (opts.root gives the clone to read it from), or, as the weaker fallback, what named people adopted. A record this branch edits is noted as a proposed change, never a failure. It fails on a record that does not parse, an id used twice, a record changed after its adoption (until someone adopts the new text or the old text is restored), a disputed record, an answers file that cannot be read, and a record carrying a secret or a local path (the same scans the design-document store runs, since a record is committed and read by every agent). A draft nobody has adopted is not a failure: it is listed as a draft and binds nobody. With `files` (the repository's tracked files) it also notes a path that matches nothing. Never throws."
+// @comment -- "The check that every record is well formed and that what binds agents is what was approved: the text on the default branch (opts.root gives the clone to read it from), or, as the weaker fallback, what named people adopted. A record this branch edits is noted as a proposed change, never a failure. It fails on a record that does not parse, an id used twice, a record changed after its adoption (until someone adopts the new text or the old text is restored), a disputed record, an answers file that cannot be read, and a record carrying a secret or a local path (hooks/lib/secrets.mjs, since a record is committed and read by every agent). A draft nobody has adopted is not a failure: it is listed as a draft and binds nobody. With `files` (the repository's tracked files) it also notes a path that matches nothing. Never throws."
 export function checkRecords(reader, opts = {}) {
   // With the repository root, a record's approval is read from the default branch (approvalContext); without it, from typed-name adoptions only.
   const ctx = opts.approval ?? (opts.root ? approvalContext(opts.root) : null);
@@ -534,6 +534,9 @@ export function checkRecords(reader, opts = {}) {
   const notes = [];
   for (const name of skipped) problems.push(`${ANSWERS_DIR}/${name} is not a records answers file bravos wrote; remove it or restore it`);
   const records = [];
+  // The rules a draft may cite as (SDR-0 Rn): the approved SDR-0's where the default branch has one, else this branch's.
+  const appRecord = approved.get('SDR-0')?.parsed ?? parsed.find((x) => x.id === 'SDR-0' && !x.problems.length) ?? null;
+  const appRules = appRecord ? new Set(appRecord.rules.map((x) => String(x.id).toUpperCase())) : null;
   for (const r of parsed) {
     const where = r.file;
     for (const p of r.problems) problems.push(`${where}: ${p}`);
@@ -571,7 +574,7 @@ export function checkRecords(reader, opts = {}) {
     }
     // A drafted record is checked for its sources until it is approved; after that the team's words stand.
     if (r.drafted && s.state !== 'adopted') {
-      const d = draftProblems(r, reader);
+      const d = draftProblems(r, reader, appRules);
       problems.push(...d.problems);
       notes.push(...d.notes);
     }
@@ -672,7 +675,7 @@ export function rulesToName(records, changed) {
   const files = (Array.isArray(changed) ? changed : []).filter((f) => typeof f === 'string' && f && !recordFile(f));
   for (const r of records ?? []) {
     if (r?.state !== 'adopted') continue;
-    // The application's record covering every file binds like the principles: its rules are not named in each pull request.
+    // The application's record covers every file: its rules are not named in each pull request.
     if (appWide(r) && (r.paths ?? []).includes('**')) continue;
     const mine = files.filter((f) => (r.paths ?? []).some((g) => globMatch(g, f)));
     if (!mine.length) continue;

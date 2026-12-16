@@ -11,11 +11,11 @@ The full white-box assessment, in reading order: decisions first, then progressi
 
 ## 2. Scope and limitations
 
-<Applications, repositories, environments, roles and workflows assessed; exclusions; the access provided to the tester; dates; the reviewed commit and the tested build; the configuration baseline from intent.md; and what was unavailable (the bundle's gaps).>
+<Applications, repositories, environments, roles and workflows assessed; exclusions; the access provided to the tester; dates; the reviewed commit and the tested build; the configuration baseline from SDR-0; and what was unavailable (the bundle's gaps).>
 
 ## 3. System and threat context
 
-<A compact diagram of the real boundary or flow (a fenced mermaid block or a short list), the sensitive assets, the trust boundaries, and the attacker starting positions in scope (intent.md's Assumptions). Separate the tester's access from the attacker's.>
+<A compact diagram of the real boundary or flow (a fenced mermaid block or a short list), the sensitive assets, the trust boundaries, and the attacker starting positions in scope (from SDR-0). Separate the tester's access from the attacker's.>
 
 <For an app made of several services (a workspace bundle, `bravos report data --workspace`): a short "Services and the calls between them" part — each service, where it answers, and each cross-service call (EDGE-n) that an attack can cross. Cite a service's evidence with its prefix, e.g. `orders:EXP-3`.>
 
@@ -26,6 +26,8 @@ The full white-box assessment, in reading order: decisions first, then progressi
 ## 5. Principal attack narratives
 
 <How the most consequential weaknesses work together, step by step, each step citing its evidence id. Only chains the evidence links; a plausible chain nobody exercised is labelled as such.>
+
+<When the bundle has `chains` (a pentest run recorded them): a "### Attack chains" part here, one entry per CHN-n — its steps in order by EXP id, what each step carried into the next, the severity it ends at, the record rules it breaks, and its status as the bundle computed it. A chain that is open or held says where it stops; only a proven one is "proven end to end".>
 
 ## 6. Findings
 

@@ -49,7 +49,7 @@ description: "Ask the repo's code graph (codegraph-mcp) one bounded question —
 ## What it leaves for the next skill
 
 - A short list of file:symbol targets with the verdict and confidence that produced each, for bravos-annotate or bravos-ship.
-- The same tools serve other skills directly: bravos-templatize (the route and auth that reach a sink), bravos-recheck (callers and blast radius of a fix), bravos-context (the real public surface) and bravos-prove (test order by reach). Each falls back to reading the code when the graph is unavailable.
+- The same tools serve other skills directly: bravos-templatize (the route and auth that reach a sink), bravos-recheck (callers and blast radius of a fix), bravos-records (the real public surface for a module ledger) and bravos-prove (test order by reach). Each falls back to reading the code when the graph is unavailable.
 
 ## Go deeper
 

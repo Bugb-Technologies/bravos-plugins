@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { logicalFile } from './cards.mjs';
 import { decidesAccess, featureOf, generatedFile, moduleForFile, outsideModules, securityDomain } from './ledger.mjs';
-import { oneLine } from './principles.mjs';
+import { oneLine } from './repo-files.mjs';
 import { appWide, recordsForFile } from './records.mjs';
 
 export const DECISION_SCHEMA = 'bravos.decision-changes/v1';

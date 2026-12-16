@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { ledgerProposals, PROPOSALS_FILE } from './entitle-gate.mjs';
 import { intendedFor } from './intended.mjs';
-import { treeReader } from './principles.mjs';
+import { treeReader } from './repo-files.mjs';
 import { allRecords } from './records.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;

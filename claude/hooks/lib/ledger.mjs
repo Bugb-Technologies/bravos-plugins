@@ -1,8 +1,8 @@
-// @comment -- "The module ledger (records round two): .guardlink/records/README.md lists the application's modules, the code each covers, whether it makes security decisions (and so needs a security decision record), its owner and its record's status. A coding agent proposes the modules from the team's stored documents, the threat model and the folder layout (and, on the Team plan, the code graph it asks itself); a person reviews them in a pull request. Bravos writes only the Owner (from CODEOWNERS) and Record columns. Nothing here is enforced: the ledger feeds the briefing and the no-record nudge and never holds a pull request. Reads the repository and git only; never throws to a hook."
+// @comment -- "The module ledger (records round two): .guardlink/records/README.md lists the application's modules, the code each covers, whether it makes security decisions (and so needs a security decision record), its owner and its record's status. A coding agent proposes the modules from the threat model and the folder layout (and, on the Team plan, the code graph it asks itself); a person reviews them in a pull request. Bravos writes only the Owner (from CODEOWNERS) and Record columns. Nothing here is enforced: the ledger feeds the briefing and the no-record nudge and never holds a pull request. Reads the repository and git only; never throws to a hook."
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { globMatch, oneLine, treeReader, validGlob } from './principles.mjs';
+import { globMatch, oneLine, treeReader, validGlob } from './repo-files.mjs';
 import { allRecords, appWide, approvalContext, onDefault, ownersFor, readCodeowners, RECORDS_DIR } from './records.mjs';
 
 export const LEDGER_FILE = `${RECORDS_DIR}/README.md`;
@@ -56,9 +56,9 @@ export function renderLedger(modules) {
     '# Modules and their security decision records',
     LEDGER_MARK,
     '',
-    'Which parts of this application make security decisions, and which security decision record (SDR-n) says what was decided for each. A coding agent proposes the modules from the team\'s documents, the threat model and the code; a person reviews them in a pull request, like any change. Nothing here is enforced: the ledger holds no pull request.',
+    'Which parts of this application make security decisions, and which security decision record (SDR-n) says what was decided for each. A coding agent proposes the modules from the threat model and the code; a person reviews them in a pull request, like any change. Nothing here is enforced: the ledger holds no pull request.',
     '',
-    'A module marked **yes** makes security decisions (who can see or do what, outside connections, customer data, money) and should have a record; **optional** ones may. The company\'s principles (`.guardlink/principles.md`) and the application\'s rules (`.guardlink/intent.md`) apply to every module, with a record or without.',
+    'A module marked **yes** makes security decisions (who can see or do what, outside connections, customer data, money) and should have a record; **optional** ones may. The application\'s own record (SDR-0) applies to every module, with a record of its own or without.',
     '',
     'Bravos writes the Owner column from CODEOWNERS (when there is one) and the Record column from the records (`bravos records ledger refresh`). The team owns the rest.',
     '',
@@ -233,26 +233,6 @@ function readSmall(root, rel) {
   }
 }
 
-// @comment -- "The team's stored documents' section headings, as feature names to match: .bravos/context/sources/SRC-n-*.md, headings at levels 2 and 3 (the first level is the document's title). Read-only, bounded; a document's text goes no further than the heading it cites."
-export function documentSections(root) {
-  const dir = join(root, '.bravos', 'context', 'sources');
-  const out = [];
-  let names = [];
-  try {
-    names = readdirSync(dir).filter((n) => /^SRC-[1-9][0-9]{0,4}(?:-[a-z0-9-]+)?\.md$/.test(n)).slice(0, 200);
-  } catch {
-    return out;
-  }
-  for (const n of names) {
-    const id = /^(SRC-[1-9][0-9]{0,4})/.exec(n)[1];
-    for (const m of readSmall(root, `.bravos/context/sources/${n}`).matchAll(/^#{2,3}\s+(.+?)\s*#*\s*$/gm)) {
-      const heading = oneLine(m[1], 80);
-      if (heading) out.push({ id, heading, key: keyOf(heading) });
-    }
-  }
-  return out;
-}
-
 const globSafe = (seg) => (/^[A-Za-z0-9_.\-]+$/.test(seg) ? seg : '*');
 
 // @comment -- "The feature a file belongs to, by the folder layout alone: past the containers (src, app, api …), the child of a holder (services/, apps/ …) whatever its name, a shared root's children; never a shared folder (utils, migrations, tests …), a dotted or underscored one, or a file at the top. The same rule the module proposal and the after-edit decision check use, so the two never name a feature differently. Returns { key, name, dir } (dir is the repository glob's folder) or null."
@@ -280,7 +260,7 @@ export const decidesAccess = (text) => DECIDES.test(String(text ?? ''));
 /** Whether a feature's name is one of the generic security domains (auth, billing, upload …). */
 export const securityDomain = (key) => DOMAINS.test(String(key ?? ''));
 
-// @comment -- "The first pass at modules, for the agent to review and a person to approve: features found from the folder layout (the first folder below src, app, api, routes and the like; the same name in several places is one feature with several paths, not one module per folder), each with its evidence: the stored documents' sections that name it, the threat-model assets its code carries claims about, and the code in it that decides access or reaches outside. A module is flagged as needing a record only with such evidence of security decisions or a name from the generic security domains; the rest are optional. Document sections that match no code are returned on their own, never invented into a module. The code graph's routes and auth boundary are not read here: on the Team plan the agent asks the graph and adjusts the list; without it, a feature split across folders with different names can show as two modules or be missed."
+// @comment -- "The first pass at modules, for the agent to review and a person to approve: features found from the folder layout (the first folder below src, app, api, routes and the like; the same name in several places is one feature with several paths, not one module per folder), each with its evidence: the threat-model assets its code carries claims about, and the code in it that decides access or reaches outside. A module is flagged as needing a record only with such evidence of security decisions or a name from the generic security domains; the rest are optional. The code graph's routes and auth boundary are not read here: on the Team plan the agent asks the graph and adjusts the list; without it, a feature split across folders with different names can show as two modules or be missed."
 export function proposeModules(root, opts = {}) {
   const files = (opts.files ?? repoFiles(root)).filter((f) => !SKIP_TOP.test(f) && !f.startsWith('.guardlink/'));
   // @comment -- "With the code graph (opts.entries, its entry points: each a route, command or handler with the file it lives in and who may reach it), each feature also carries the entry points in its code: a feature that answers a route or a command makes decisions about who may do what, so it needs a record, and its evidence names the first few. Only names and counts reach the ledger."
@@ -316,12 +296,8 @@ export function proposeModules(root, opts = {}) {
     ft.files.push(f);
     features.set(key, ft);
   }
-  const sections = opts.sections ?? documentSections(root);
-  const used = new Set();
   const modules = [];
   for (const ft of [...features.values()].sort((a, b) => b.files.length - a.files.length || a.key.localeCompare(b.key)).slice(0, MAX_MODULES)) {
-    const docs = sections.filter((s) => s.key === ft.key || s.key.split('-').includes(ft.key) || ft.key.split('-').every((w) => s.key.split('-').includes(w)));
-    for (const d of docs) used.add(`${d.id}|${d.heading}`);
     const assets = new Map();
     let decides = 0;
     for (const f of ft.files.slice(0, 400)) {
@@ -342,7 +318,6 @@ export function proposeModules(root, opts = {}) {
       domain ? `the name is a security domain (${ft.key})` : '',
     ].filter(Boolean);
     const evidence = [
-      ...docs.slice(0, 3).map((d) => `${d.id} § ${d.heading}`),
       ...[...assets.entries()].slice(0, 3).map(([a, n]) => `asset ${a} (${n} claim${n === 1 ? '' : 's'})`),
       ...(entries.length ? [`entry points: ${[...new Set(entries.map((x) => x.name).filter(Boolean))].sort().slice(0, 3).join(', ')}${entries.length > 3 ? ` and ${entries.length - 3} more` : ''}`] : []),
       ...(described.has(ft.key) ? [`routes described in ${described.get(ft.key)}`] : []),
@@ -351,9 +326,8 @@ export function proposeModules(root, opts = {}) {
     if (decides && graph && !entries.length) evidence.push(`${decides} file${decides === 1 ? ' mentions' : 's mention'} access checks or outside calls, but the code graph finds no entry point here`);
     modules.push({ name: ft.name, key: ft.key, paths: [...ft.dirs].sort(), needs: why.length ? 'yes' : 'optional', why: why.length ? why.join('; ') : graph ? 'the code graph finds no entry point here, and no security claims or security-domain name' : 'no access checks, outside calls or security claims seen', owner: '', record: '', evidence: evidence.join('; '), files: ft.files.length });
   }
-  const documentedOnly = sections.filter((s) => !used.has(`${s.id}|${s.heading}`) && s.key && !/^(overview|introduction|summary|goals?|non-goals?|background|scope|requirements?|appendix|glossary|open-questions?|risks?|timeline|faq|context|problem|solution|users?|personas?|metrics?|success-metrics?|out-of-scope)$/.test(s.key));
   modules.sort((a, b) => (a.needs === b.needs ? 0 : a.needs === 'yes' ? -1 : 1));
-  return { modules, documentedOnly: documentedOnly.slice(0, 20), files: files.length, generated, basis: graph ? 'graph' : 'folders' };
+  return { modules, files: files.length, generated, basis: graph ? 'graph' : 'folders' };
 }
 
 // @comment -- "Adds proposed modules to the ledger without touching the team's rows: a module whose name or code is already listed is left as the team wrote it. Writes a new ledger when there is none. Returns the text and the modules it added."

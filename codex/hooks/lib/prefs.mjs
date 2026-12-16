@@ -1,4 +1,4 @@
-// @comment -- "A person's standing answers to questions Bravos would otherwise ask every session, kept per clone and never committed. Two today: what to do with Bravos's own files (annotations, intent, definitions, tests, the ledger) once they are written: commit them, leave them for the person, or keep asking; whether the agent starts one background annotation pass each session while coverage is incomplete (background, the default) or not (off); whether the coach adds reminders before prompts (on, the default) or not (off); and whether threat cards show (on, the default) and send a desktop notification (off by default). The file lives under the git directory (<git-common-dir>/bravos/prefs.json), which no commit, clone or pull can write, so a repository cannot ship an answer and grant itself silent commits, and every worktree of a clone shares it. Dependency-free: the session hook reads it, the CLI writes it."
+// @comment -- "A person's standing answers to questions Bravos would otherwise ask every session, kept per clone and never committed. Two today: what to do with Bravos's own files (annotations, records, definitions, tests, the ledger) once they are written: commit them, leave them for the person, or keep asking; whether the agent starts one background annotation pass each session while coverage is incomplete (background, the default) or not (off); whether the coach adds reminders before prompts (on, the default) or not (off); and whether threat cards show (on, the default) and send a desktop notification (off by default). The file lives under the git directory (<git-common-dir>/bravos/prefs.json), which no commit, clone or pull can write, so a repository cannot ship an answer and grant itself silent commits, and every worktree of a clone shares it. Dependency-free: the session hook reads it, the CLI writes it."
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -122,11 +122,11 @@ export function commitsLine(prefs) {
   if (!c || c.value === 'ask') return null;
   const whose = `${c.by}'s standing answer, ${c.at}; change it with bravos prefs set commits`;
   return c.value === 'commit'
-    ? `Commits: commit Bravos's own files (annotations, intent, definitions, tests, the ledger) without asking (${whose}). Never include the person's own code in such a commit; ask before committing that.`
+    ? `Commits: commit Bravos's own files (annotations, records, definitions, tests, the ledger) without asking (${whose}). Never include the person's own code in such a commit; ask before committing that.`
     : `Commits: leave Bravos's own files uncommitted and list them; do not ask (${whose}).`;
 }
 
-// @comment -- "The hand-off from bravos setup to the first agent session: a dated marker in this clone's git directory saying setup just finished here and the person expects Bravos to begin. While it is fresh and there is no intent yet, the briefing tells the agent, in its first reply, to draft the context, start annotating and show the intake page; without it, or after a few days, the briefing only offers, so a session opened for something else is never taken over. Like the preferences, nothing in a repository's tree can write it."
+// @comment -- "The hand-off from bravos setup to the first agent session: a dated marker in this clone's git directory saying setup just finished here and the person expects Bravos to begin. While it is fresh, the briefing tells the agent, in its first reply, to begin: start annotating and offer the application's record (SDR-0); without it, or after a few days, the briefing only offers, so a session opened for something else is never taken over. Like the preferences, nothing in a repository's tree can write it."
 export const HANDOFF_DAYS = 3;
 export const handoffFile = (commonDir) => join(commonDir, 'bravos', 'handoff.json');
 

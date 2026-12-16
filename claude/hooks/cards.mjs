@@ -1,6 +1,6 @@
 // @comment -- "bravos threat cards PostToolUse hook entry (Claude Code and Codex; Cursor postToolUse on Write; Antigravity PostToolUse, delivered at its next PreInvocation with --deliver; opencode and omp through their plugins): after an edit, shows the developer a card for each new critical or high exposure no test has confirmed or refuted (hooks/lib/cards.mjs), gives the agent one line to raise it, logs it for bravos watch and, when the person turned it on, sends a desktop notification. Silent when BRAVOS_THREAT_CARDS=off, when the person switched cards off (bravos prefs set cards off), or when it is the plugin's copy in a repository that registers its own; the no-record nudge has its own switch (bravos prefs set nudge off). Always exits 0; a failure shows nothing."
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agentLine, decideCards, notify, readSeen, renderCard, targetRecorded, writeSeen } from './lib/cards.mjs';
@@ -9,7 +9,6 @@ import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, isShellTool, norm
 import { changedFiles, readWatch, snapshot, writeFastPath, writeWatch } from './lib/shell-writes.mjs';
 import { audience } from './lib/audience.mjs';
 import { logWatchEvent } from './lib/snapshot.mjs';
-import { adoptedPrinciples, principlesForFile } from './lib/principles.mjs';
 import { decisionPromptLine, newDecisionChanges } from './lib/decision-changes.mjs';
 import { readLedger } from './lib/ledger.mjs';
 import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleHandover, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
@@ -20,17 +19,6 @@ import { preferBravosTools } from './lib/bravos-tools.mjs';
 
 // Bravos's own guardlink and bravos-cxg first on PATH for everything this hook starts (hooks/lib/bravos-tools.mjs).
 preferBravosTools();
-
-// @comment -- "The after-edit note about the company's security design principles: when the edited file matches the paths an adopted principle names, one line for the agent naming that principle and its statement, so it keeps to it while it works. Statements come from principles.md, fingerprint-checked, cleaned to one line and cut short."
-function principleNote(root, toolInput) {
-  const file = typeof toolInput?.file_path === 'string' ? toolInput.file_path : typeof toolInput?.path === 'string' ? toolInput.path : '';
-  if (!file) return '';
-  const rel = (isAbsolute(file) ? relative(root, file) : file).split('\\').join('/');
-  if (!rel || rel.startsWith('..')) return '';
-  const hits = principlesForFile(adoptedPrinciples(root), rel).slice(0, 3);
-  if (!hits.length) return '';
-  return `${rel} is under the team's security design principles: ${hits.map((p) => `${p.id} (${p.kind}) "${p.statement.slice(0, 200)}"`).join('; ')}. Keep to ${hits.length === 1 ? 'it' : 'them'}; if this change cannot, say so and ask the person (.guardlink/principles.md).`;
-}
 
 async function readPayload() {
   if (process.stdin.isTTY) return {};
@@ -102,10 +90,8 @@ async function main() {
     // Cursor also runs the Claude Code registration; where it has its own, that one answers.
     if (n.viaCursor && cursorRunsOwn(root, 'cards')) throw new Error('cursor runs its own');
     const payload = { tool_name: n.toolName, tool_input: n.toolInput, session_id: n.sessionId };
-    const note = principleNote(root, payload.tool_input);
-    if (note) out = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } };
     const prefs = readPrefs(commonDir);
-    // Cards switched off show no card; the principles note and the no-record nudge (its own switch) still speak.
+    // Cards switched off show no card; the no-record nudge (its own switch) still speaks.
     const cardsOff = prefs.cards?.value === 'off';
     const harness = n.harness;
     const { cards, seen } = cardsOff ? { cards: [], seen: {} } : decideCards({ root, toolName: payload.tool_name, toolInput: payload.tool_input, seen: readSeen(commonDir) });
@@ -182,17 +168,17 @@ async function main() {
         ...(recordCards.length ? ['bravos · decision record', ...recordCards.slice(0, 3).map(renderRecordCard)] : []),
         ...(cards.length ? ['bravos · threat card', ...shown.map((c) => renderCard(c, { target, harness })), ...(more > 0 ? [`… and ${more} more: bravos watch lists them`] : []), 'Shown once per threat. bravos watch and the dashboard keep the list.'] : []),
       ].join('\n');
-      out = { systemMessage: text, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [recordCards.length ? recordAgentLine(recordCards) : '', cards.length ? agentLine(cards, { target, harness }) : '', note, recordNote, ruleNote].filter(Boolean).join('\n') } };
+      out = { systemMessage: text, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [recordCards.length ? recordAgentLine(recordCards) : '', cards.length ? agentLine(cards, { target, harness }) : '', recordNote, ruleNote].filter(Boolean).join('\n') } };
       for (const c of cards) logWatchEvent(root, { summary: `card: ${c.severity.toUpperCase()} ${c.threat} on ${c.asset} · ${c.file}${c.line ? `:${c.line}` : ''} · untested`, keys: [`bravos-card:${c.threat}`] });
       for (const c of recordCards) logWatchEvent(root, { summary: `record: ${c.record.id} ${c.rule.id} ${c.kind === 'break' ? 'broken' : 'check removed'} · ${c.file}`, keys: [`bravos-record:${c.record.id}`] });
       if (prefs.notify?.value === 'on' || process.env.BRAVOS_NOTIFY === 'on') {
         if (cards.length) notify(cards[0], basename(root), { root });
       }
     } else if (recordNote || ruleNote) {
-      out = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [note, recordNote, ruleNote].filter(Boolean).join('\n') } };
+      out = { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [recordNote, ruleNote].filter(Boolean).join('\n') } };
     }
   } catch (e) {
-    // Cards switched off still leave the principles note; anything else that failed shows nothing.
+    // Cards switched off still leave the record notes; anything else that failed shows nothing.
     if (!(e instanceof Error && e.message === 'cards off')) out = {};
   }
   // @comment -- "The answer in the agent's own shape (hooks/lib/agent-io.mjs). Antigravity's after-edit hook cannot reach the model, so its note waits for the next model call (PreInvocation, bravos hook cards --harness agy --deliver)."
