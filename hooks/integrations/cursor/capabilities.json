@@ -34,6 +34,10 @@
     "hook": false,
     "mechanism": "none documented"
   },
+  "mcp": {
+    "value": true,
+    "mechanism": ".cursor/mcp.json (mcpServers, stdio): guardlink and bravos-cxg through bravos, and the code graph when installed"
+  },
   "wired": {
     "file": ".cursor/hooks.json",
     "format": "cursor-hooks",
@@ -48,7 +52,8 @@
     "sources": [
       "https://cursor.com/docs/agent/hooks",
       "https://cursor.com/docs/agent/subagents",
-      "https://cursor.com/docs/cli/overview"
+      "https://cursor.com/docs/cli/overview",
+      "https://cursor.com/docs/context/mcp"
     ],
     "live": {
       "date": "2026-11-29",
@@ -71,7 +76,8 @@
     "unconfirmed": [
       "whether sessionStart fires on resume or compact",
       "whether the CLI reads .cursor/hooks.json for every event",
-      "built-in completion sound or banner"
+      "built-in completion sound or banner",
+      "whether Cursor also reads the root .mcp.json (its MCP page names only .cursor/mcp.json and ~/.cursor/mcp.json)"
     ]
   }
 }
