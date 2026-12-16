@@ -3,7 +3,6 @@
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import { contextGate } from './lib/gate.mjs';
 import { pickSlice } from './lib/pick.mjs';
 
 /** Read-only spawnSync wrapper (no shell, timeout, bounded buffer); mirrors hooks/lib/briefing.mjs runJson. */
@@ -57,12 +56,6 @@ const paths = (v) => (Array.isArray(v) ? v : []).map((e) => (typeof e === 'strin
 const opts = parseArgs(process.argv.slice(2));
 const cwd = process.cwd();
 const notes = [];
-
-// @comment -- "The intake's state (none, draft, confirmed, declined) rides along in the output so the annotation pass can say it is working against a draft. It never stops the pick: a new repository gets a threat model from its first session, and the person is asked to confirm what the product is for meanwhile."
-const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
-const gate = contextGate(top.status === 0 && top.stdout.trim() ? top.stdout.trim() : cwd);
-// The intake informs and never blocks: files are picked whatever its state, and an unconfirmed one is said in the notes.
-if (!gate.open) notes.push(gate.message);
 
 let base = opts.base;
 if (!base) {
@@ -141,7 +134,6 @@ process.stdout.write(
   JSON.stringify({
     schema: 'bravos.slice/v2',
     base,
-    context: { state: gate.state, confirmed: gate.open },
     n: opts.deep ? 'unbounded' : n,
     mode: opts.deep ? 'deep' : 'slice',
     diff: picked.diff,

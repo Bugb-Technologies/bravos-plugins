@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { treeReader } from './principles.mjs';
+import { treeReader } from './repo-files.mjs';
 
 export const PROPOSALS_FILE = '.guardlink/entitlement-proposals.json';
 
@@ -73,7 +73,7 @@ export function explainEntitles({ violations = [], branch = [], base = [], read 
 /** What to say about an explained one: accepted here, by whom, and the review it waits on. */
 export const acceptedLine = (a) => `entitlement ${a.id} accepted on this branch by ${a.by} (${a.at}): the @entitles at ${a.file}:${a.line} is the line GuardLink wrote for it, resting on ${a.citation}. It needs a code owner's review of ${PROPOSALS_FILE} before it merges (the review page cannot tell who clicked; the review is the proof)`;
 
-// @comment -- "Reads both ledgers for a root and a base ref and explains lint's violations: the branch's ledger from the working tree through the principles reader (a regular file inside the repository), the base's from git show with an argv. A ledger that does not parse explains nothing."
+// @comment -- "Reads both ledgers for a root and a base ref and explains lint's violations: the branch's ledger from the working tree through the repository reader (a regular file inside the repository), the base's from git show with an argv. A ledger that does not parse explains nothing."
 export function explainAt(root, baseRef, violations, run = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 * 1024 })) {
   const reader = treeReader(root);
   const branch = ledgerProposals(reader.read(PROPOSALS_FILE));

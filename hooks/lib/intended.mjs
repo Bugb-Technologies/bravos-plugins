@@ -1,7 +1,7 @@
 // @comment -- "The by-design lookup (bravos records intended): does an adopted security decision record say, under Not a bug, that this behaviour at this place is the product? Exact and deterministic, no model. A match needs an adopted record (approved on the default branch, or adopted by name); an item with for: (the actor) and holds if: (the check, cited as file:line); the file inside the item's where: (the record's paths by default) and, when both name one, the same route; and a weakness in a kind the item declares with kind: (command-execution covers CWE-77/78/94/95/96 and nothing else). The item's words never decide a match: they only suggest a kind, said as a note for a person to confirm, since 'admins can execute scheduled report jobs' reads like command execution and is not. The kinds are narrower than the conflicts list's on purpose: an item about running commands excuses command or code execution, never a SQL injection beside it. Ownership questions (another tenant, IDOR, missing or wrong authorization: CWE-284/285/639/862/863 and their kin) never match, whatever an item says, as GuardLink's own rule for @entitles has it. Every step that would call something a vulnerability asks this first: the threat hunt, annotate, SAST, the conflicts list, testing and reports."
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { globMatch } from './principles.mjs';
+import { globMatch } from './repo-files.mjs';
 import { allRecords, intendedFields } from './records.mjs';
 import { kindById } from './kinds.mjs';
 

@@ -16,38 +16,32 @@ export function hooksLocked(i) {
   return i?.licence?.licensed === false;
 }
 
-// @comment -- "Builds the nine setup items in dependency order: the code graph first (a machine step every later skill reads), then intent (people), coverage (annotate reads intent and the graph), SAST (reads the annotations), how findings are proven and a test target (needed to test), then the gates (autopilot, pre-PR, CI). Each has its done-state, what it unlocks and how, with skills in the harness syntax. A drafted intent whose questions are on disk is sent to the intake page (bravos review intent), since only a person can confirm it. bravos assumes a licensed bravos-cli, so a missing one is a to-do, not 'not available'."
+// @comment -- "Builds the nine setup items in dependency order: the code graph first (a machine step every later skill reads), then the application's record SDR-0 (people), coverage (annotate reads SDR-0 and the graph), SAST (reads the annotations), how findings are proven and a test target (needed to test), then the gates (autopilot, pre-PR, CI). Each has its done-state, what it unlocks and how, with skills in the harness syntax. bravos assumes a licensed bravos-cli, so a missing one is a to-do, not 'not available'."
 export function readSetup(root, i = {}, harness = 'other') {
   const coverage = Number(i.guardlink?.ci?.summary?.coverage?.percent);
-  const reviewable = i.intent?.status === 'draft' && existsSync(join(root, '.guardlink', 'intent-draft.json'));
+  const legacyIntent = !!i.intent?.status && i.intent.status !== 'none';
   const items = [
     {
       id: 'graph',
       on: i.codegraph === 'current' || i.codegraph === 'unknown' || i.codegraph === 'cli',
       label: i.codegraph === 'not-built' ? 'rebuild the code graph for this commit' : 'build the code graph',
       cta: `say "build the code graph"`,
-      unlocks: 'every later step reads it: real routes for intent, reach for annotate, call paths for templates, callers for rechecks',
+      unlocks: 'every later step reads it: real routes for SDR-0, reach for annotate, call paths for templates, callers for rechecks',
       how: i.codegraph === 'not-built' && i.graphBuild ? 'bravos is building it in the background now (no tokens, a few minutes): nothing to run; ask the graph again shortly' : `${i.codegraph === 'not-built' ? 'bravos has no graph for this commit (it keys a graph to the commit it was built at); ' : ''}ask "build the code graph" (${skill('bravos-codegraph', harness)}): the agent builds it with bravos graph build . --scip no-exec (no tokens, a few minutes; bravos setup first if bravos is missing, with your go-ahead) and asks it through bravos graph, no reconnect needed`,
     },
     {
       id: 'intent',
-      // Done when a named person confirmed the intent, or declined. A draft nobody confirmed is not done: annotation
-      // goes on against the draft meanwhile, and this item keeps asking a person to confirm it. Callers that do not
-      // pass the gate (older ones) keep the earlier reading: any intent at all.
-      // SDR-0, the application's own record, replaces the intake: once approved it counts, like a confirmed intent.
-      on: (i.records?.appState === 'adopted') || (i.gate && typeof i.gate.open === 'boolean' ? i.gate.open : !!(i.intent?.status && i.intent.status !== 'none')),
-      label: i.intent?.status === 'draft' ? 'confirm what the app intends' : i.records?.appState ? 'approve SDR-0, the application\'s record' : 'record what the app intends',
-      // A draft with its questions on disk is the person's to review on the intake page; drafting again would not
-      // confirm anything. With no intent at all, SDR-0 is the start (bravos records new --app); the intake only on request.
-      cta: reviewable ? 'bravos review intent' : i.intent?.status === 'draft' ? skill('bravos-context', harness) : i.records?.appState ? 'bravos records show SDR-0' : 'bravos records new --app',
+      // What the app intends is SDR-0, the application's own record: done once a person approves it. A
+      // .guardlink/intent.md the retired intake left is no longer read; --from-intent carries its confirmed rules over.
+      on: i.records?.appState === 'adopted',
+      label: i.records?.appState ? 'approve SDR-0, the application\'s record' : 'record what the app intends',
+      cta: i.records?.appState ? 'bravos records show SDR-0' : legacyIntent ? 'bravos records new --app --from-intent' : 'bravos records new --app',
       unlocks: 'severities judged against what the software is meant to do and which attackers are in scope',
-      how: reviewable
-        ? `the agent drafted it; confirm or correct the drafted answers on the intake page: bravos review intent (a few minutes; the agent never confirms for you)`
-        : i.intent?.status === 'draft'
-          ? `ask "learn what this app intends" (${skill('bravos-context', harness)})`
-          : i.records?.appState
-            ? `SDR-0 is written (${i.records.appState}); its owner fills it in and approves it through a pull request (${skill('bravos-records', harness)})`
-            : `bravos records new --app writes SDR-0, the application's own record, blank for the team to fill in (${skill('bravos-records', harness)}); ask "write the application's record"`,
+      how: i.records?.appState
+        ? `SDR-0 is written (${i.records.appState}); its owner fills it in and approves it through a pull request (${skill('bravos-records', harness)})`
+        : legacyIntent
+          ? `bravos records new --app --from-intent carries the confirmed rules of the retired intake's .guardlink/intent.md into SDR-0, the application's own record, for its owner to approve (${skill('bravos-records', harness)})`
+          : `bravos records new --app writes SDR-0, the application's own record, blank for the team to fill in (${skill('bravos-records', harness)}); ask "write the application's record"`,
     },
     {
       id: 'coverage',

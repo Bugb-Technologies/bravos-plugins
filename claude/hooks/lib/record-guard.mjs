@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { logicalFile, touchedFiles } from './cards.mjs';
 import { moduleForFile, readLedger } from './ledger.mjs';
 import { adoptedRecords, allRecords, appWide, recordsForFile, ruleOfThreat } from './records.mjs';
-import { oneLine } from './principles.mjs';
+import { oneLine } from './repo-files.mjs';
 
 const SESSION = /^[A-Za-z0-9._-]{1,128}$/;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -148,7 +148,7 @@ export function guardDecision({ root, toolInput, state, records, files: given = 
   const first = new Map();
   for (const f of files) {
     if (state.read[f]) continue;
-    // The application's record (SDR-0) refuses no edit: it binds like the principles, through the briefing and the after-edit rules.
+    // The application's record (SDR-0) refuses no edit: it binds through the briefing and the after-edit rules.
     for (const r of recordsForFile(adopted.filter((x) => !appWide(x)), f)) {
       if (!first.has(r.id)) first.set(r.id, { record: r, files: [] });
       first.get(r.id).files.push(f);
@@ -354,11 +354,11 @@ export function uncoveredFiles(root, files, state, records = allRecords(root), l
   return { files: out, modules, state: { ...state, noRecord } };
 }
 
-// @comment -- "What the agent is told for a module without a record: the module, that the company's principles and the application's rules still apply, and one offer to make in a line: draft a record after this change, or keep to the principles alone. A record holds only what was decided for this module, so the agent is told not to copy principles into one. It never blocks the task."
+// @comment -- "What the agent is told for a module without a record: the module, that the application's own record (SDR-0) still applies, and one offer to make in a line: draft a record after this change, or go on without one. A record holds only what was decided for this module, so the agent is told not to copy SDR-0's rules into one. It never blocks the task."
 export const moduleNudgeLine = (modules) => {
   const named = modules.map((m) => `${m.name} (${m.paths.join(', ')})`).join('; ');
-  return `${modules.length === 1 ? 'This edit is in a module' : 'This edit touches modules'} the module ledger (.guardlink/records/README.md) marks as making security decisions, with no security decision record yet: ${named}. The company's principles (.guardlink/principles.md) and the application's rules (.guardlink/intent.md) still apply here. Tell the person in one line and offer: draft a record for ${modules.length === 1 ? 'it' : 'them'} after this change (bravos-records), or keep to the principles alone. A record holds only what was decided for one module, so do not copy principles into it. Carry on with the task: this does not block it, and it is said once per module per session.`;
+  return `${modules.length === 1 ? 'This edit is in a module' : 'This edit touches modules'} the module ledger (.guardlink/records/README.md) marks as making security decisions, with no security decision record yet: ${named}. The application's own record (SDR-0), where there is one, still applies here. Tell the person in one line and offer: draft a record for ${modules.length === 1 ? 'it' : 'them'} after this change (bravos-records), or go on without one. A record holds only what was decided for one module, so do not copy SDR-0's rules into it. Carry on with the task: this does not block it, and it is said once per module per session.`;
 };
 
 export const noRecordLine = (files) =>
-  `No security decision record covers ${files.join(', ')}, though ${files.length === 1 ? 'it carries' : 'they carry'} security claims. The company's principles and the application's rules still apply. Look for a written decision (bravos context list, docs/, .guardlink/intent.md); if there is none, tell the developer in one line and offer to draft a record (bravos-records), or to map the application's modules first (bravos records ledger propose) when there is no ledger. Carry on with the task: this does not block it.`;
+  `No security decision record covers ${files.join(', ')}, though ${files.length === 1 ? 'it carries' : 'they carry'} security claims. The application's own record (SDR-0), where there is one, still applies. Look for a written decision (docs/, the team's design documents); if there is none, tell the developer in one line and offer to draft a record (bravos-records), or to map the application's modules first (bravos records ledger propose) when there is no ledger. Carry on with the task: this does not block it.`;

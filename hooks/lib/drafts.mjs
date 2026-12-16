@@ -1,10 +1,10 @@
-// @comment -- "Background drafting of security decision records (records round two, PR 3): which modules of the reviewed ledger need a record and have none, which already have a draft waiting (a bravos/record-<module> branch, or its open pull request), and how many may be drafted now. At most a few per run and a few waiting at once, so a large repository is not flooded, and never two drafts for one module. Bravos runs no model: a coding agent writes each draft in a subagent from the stored documents, confirmed intent rules and the code, and draft-check.mjs holds it to its sources. Reads git and the repository only; never throws to a hook."
+// @comment -- "Background drafting of security decision records (records round two, PR 3): which modules of the reviewed ledger need a record and have none, which already have a draft waiting (a bravos/record-<module> branch, or its open pull request), and how many may be drafted now. At most a few per run and a few waiting at once, so a large repository is not flooded, and never two drafts for one module. Bravos runs no model: a coding agent writes each draft in a subagent from the application's record (SDR-0), what people say and the code, and draft-check.mjs holds it to its sources. Reads git and the repository only; never throws to a hook."
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { DECISION_PLACEHOLDER, confirmedIntent } from './draft-check.mjs';
-import { documentSections, moduleFiles, readLedger, repoFiles } from './ledger.mjs';
-import { oneLine, treeReader } from './principles.mjs';
+import { DECISION_PLACEHOLDER } from './draft-check.mjs';
+import { moduleFiles, readLedger, repoFiles } from './ledger.mjs';
+import { oneLine } from './repo-files.mjs';
 import { allRecords, approvalContext, ID } from './records.mjs';
 
 export const DRAFT_PREFIX = 'bravos/record-';
@@ -79,22 +79,21 @@ export function draftQueue(root, opts = {}) {
   return { state: free.length ? 'ok' : 'none', queue: free.slice(0, slots), waiting: free.slice(slots), open, candidates, slots, limit, maxOpen };
 }
 
-// @comment -- "What the drafting agent is handed for one module: its code (a bounded list of files), the stored documents' sections that name it, already in the citation form a draft must use, and the intent rules a person confirmed (ids and a short line each). The documents and intent are cited, never copied into the brief beyond their headings and a line."
+// @comment -- "What the drafting agent is handed for one module: its code (a bounded list of files) and the rules of the application's own record, SDR-0, already in the citation form a draft must use, (SDR-0 Rn), each with a short line. The rules are cited, never copied into the brief beyond a line."
 export function draftBrief(root, m, opts = {}) {
   const files = moduleFiles(m, opts.files ?? repoFiles(root));
   const key = m.key;
-  const sections = (opts.sections ?? documentSections(root)).filter((s) => s.key === key || s.key.split('-').includes(key) || key.split('-').every((w) => s.key.split('-').includes(w)));
-  const intentText = treeReader(root).read('.guardlink/intent.md') ?? '';
-  const ok = confirmedIntent(intentText);
-  const intent = [];
-  for (const line of String(intentText).split(/\r?\n/)) {
-    const x = /^\s*[-*]\s+(INV-\d+)\s*:\s*(.+)$/.exec(line);
-    if (x && ok.has(x[1]) && !intent.some((i) => i.id === x[1])) intent.push({ id: x[1], text: oneLine(x[2], 140) });
+  let app = null;
+  try {
+    app = allRecords(root).find((r) => r.id === 'SDR-0') ?? null;
+  } catch {
+    app = null;
   }
-  return { name: m.name, key, paths: m.paths, branch: draftBranch(key), evidence: m.evidence, why: m.why, files: files.slice(0, 40), moreFiles: Math.max(0, files.length - 40), documents: sections.map((s) => `${s.id} § ${s.heading}`), intent: intent.slice(0, 30) };
+  const appRules = (app?.rules ?? []).slice(0, 30).map((r) => ({ id: `SDR-0 ${r.id}`, text: oneLine(r.text, 140) }));
+  return { name: m.name, key, paths: m.paths, branch: draftBranch(key), evidence: m.evidence, why: m.why, files: files.slice(0, 40), moreFiles: Math.max(0, files.length - 40), appRules };
 }
 
-// @comment -- "The file a draft starts from, in the plain template: a drafted: header saying who drafted it and that it binds nobody until approved; What this module does left as the team's placeholder; Always and never empty with the drafting rules beside it in comments (one plain line per rule, about 15 words, each citing its source); Allowed on purpose left for a person; What would hurt us most from the documents only. The agent fills it in; bravos records check then holds every line to its source and length."
+// @comment -- "The file a draft starts from, in the plain template: a drafted: header saying who drafted it and that it binds nobody until approved; What this module does left as the team's placeholder; Always and never empty with the drafting rules beside it in comments (one plain line per rule, about 15 words, each citing its source); Allowed on purpose left for a person; What would hurt us most from what the team says only. The agent fills it in; bravos records check then holds every line to its source and length."
 export function draftSkeleton(id, module, paths, today) {
   return [
     '---',
@@ -107,16 +106,16 @@ export function draftSkeleton(id, module, paths, today) {
     '',
     '## What this module does',
     DECISION_PLACEHOLDER,
-    '<!-- Replace the line above only with one or two lines a stored document, a confirmed intent rule or a person stated, citing it: (SRC-n § Section), (intent: INV-n) or (said by <name>). Never a decision the team did not make. -->',
+    '<!-- Replace the line above only with one or two lines the application\'s record or a person stated, citing it: (SDR-0 Rn) or (said by <name>). Never a decision the team did not make. -->',
     '',
     '## Always and never',
-    '<!-- One rule per line, about 15 plain words a CXO can read (at most 25): "- R1 enforced: <text> (SRC-n § Section)". Every rule cites its source. What the code does today is "(observed: <file>:<line>)": it is not a decision, so it is guidance until the team confirms it. -->',
+    '<!-- One rule per line, about 15 plain words a CXO can read (at most 25): "- R1 enforced: <text> (SDR-0 Rn)". Every rule cites its source. What the code does today is "(observed: <file>:<line>)": it is not a decision, so it is guidance until the team confirms it. -->',
     '',
     '## Allowed on purpose',
-    '<!-- Left for a person. Filled only from a stored document, a confirmed intent rule or a person\'s own words (said by <name>), never from the code: a line here makes behaviour look intended. Ask the person what looks wrong in this module and is intended. Bravos still tests that nobody else can. -->',
+    '<!-- Left for a person. Filled only from the application\'s record (SDR-0 Rn) or a person\'s own words (said by <name>), never from the code: a line here makes behaviour look intended. Ask the person what looks wrong in this module and is intended. Bravos still tests that nobody else can. -->',
     '',
     '## What would hurt us most',
-    '<!-- From the documents, cited; otherwise leave it for the team. -->',
+    '<!-- From what the team or SDR-0 says, cited; otherwise leave it for the team. -->',
     '',
   ].join('\n');
 }

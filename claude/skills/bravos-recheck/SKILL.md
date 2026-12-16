@@ -7,7 +7,7 @@ description: "Keep findings from going stale after code changes: list the claims
 
 ## When
 
-- A fix for a confirmed or open exposure has been written.
+- A fix for a confirmed or open exposure has been written, by hand or after bravos-fix changed code.
 - The briefing's `Went stale in files you changed since <base>` line is not empty.
 - The user asks whether a fix held, or wants to close a security ticket.
 
@@ -19,7 +19,7 @@ description: "Keep findings from going stale after code changes: list the claims
 4. Re-lock only the claims you re-read and still hold: preview with `guardlink verify <file:line> --dry-run`, then run `guardlink verify <file:line>`. Never re-lock a claim you did not read.
 5. Use `guardlink hypothesis list --json` to select the affected exposure keys, including retest and previously tested claims whose result expired. Resolve a sidecar declaration against the logical application source in the model. Include affected callers and shared controls even when the route itself did not move. Take design rules first: `bravos rules --json` lists each rule the team's design states with its status and the files it is enforced in; a rule that is `broken` or `retest-due`, or one with a file this change touched (a role table or policy file counts, not only the check), is retested before anything else, because its "held" result no longer describes the code.
 6. Follow bravos-prove with the previously bound kit and original positive control. Check the effective proving choice (the briefing's `Proving:` line; `.guardlink/proving.md` as it is on disk, auto by default) and, for a target off this machine, `.guardlink/scope.yaml`; nothing needs committing first. Rebuild or restart the authorized target from the changed code before replay. If no matching kit exists, use bravos-templatize. Replaying with the same test bytes gives a comparable result.
-7. Confirm the ledger records this run on the intended claim. A previously reproduced exploit that no longer triggers is still pending until the engine supplies conclusive evidence that the control held. Report partial, refused and unrecorded outcomes individually. Preserve the earlier reproduction in history.
+7. Confirm the ledger records this run on the intended claim. A previously reproduced exploit that no longer triggers is still pending until the engine supplies conclusive evidence that the control held. Report partial, refused and unrecorded outcomes individually. Preserve the earlier reproduction in history. Recheck does not record a unit test as a Bravos test: a passing unit test is the team's regression guard, and only a run through bravos-prove goes in the ledger.
 8. Check the fix added nothing: `guardlink diff <base> --fail-on-new --markdown`, then `guardlink lint . --since <base> --json`, applying each `fix` only to lines this session wrote.
 9. Re-read the queue with `guardlink hypothesis next --json` and name the next item.
 

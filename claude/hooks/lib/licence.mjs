@@ -42,7 +42,7 @@ export const _setTrustedKeysForTests = (keys) => {
 };
 
 /** What this product gates on a Team (or higher) licence; everything else is free. */
-export const PAID_FEATURES = ['pre-pr', 'ci', 'schedule', 'workspace', 'campaign', 'sast', 'codegraph', 'principles'];
+export const PAID_FEATURES = ['pre-pr', 'ci', 'schedule', 'workspace', 'campaign', 'sast', 'codegraph', 'records'];
 export const PAID_FEATURE_LABELS = {
   'pre-pr': 'the pre-PR gate',
   ci: 'CI and nightly workflows',
@@ -51,7 +51,7 @@ export const PAID_FEATURE_LABELS = {
   campaign: 'campaigns',
   sast: 'SAST',
   codegraph: 'the code graph',
-  principles: 'security design principles',
+  records: 'security decision records',
 };
 
 // ---------------------------------------------------------------------------------------------
