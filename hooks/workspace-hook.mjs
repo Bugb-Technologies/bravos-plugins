@@ -3,7 +3,15 @@ import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-// @flows #records -> #hook-launcher via stdin -- "A plugin's hook payload goes to bravos hook in the workspace it names: a fixed argv (no shell), the payload on stdin only"
+// @comment -- "Starts the installed CLI by name. On Windows npm installs it as bravos.cmd, which Node runs only through cmd.exe (it refuses a .cmd without a shell), so there it runs as cmd.exe /d /s /c with the words the plugin's registration gave it, each checked to be a plain word: no word the payload carries ever reaches the command line, and the payload still goes on stdin only."
+const PLAIN_WORD = /^[\w.-]+$/;
+const runBravos = (args, options, callback) => {
+  if (process.platform !== 'win32') return execFile('bravos', args, options, callback);
+  if (!args.every((a) => PLAIN_WORD.test(a))) throw new Error('bravos: an argument that is not a plain word');
+  return execFile(process.env.ComSpec || process.env.COMSPEC || 'cmd.exe', ['/d', '/s', '/c', `"bravos ${args.join(' ')}"`], { ...options, windowsVerbatimArguments: true }, callback);
+};
+
+// @flows #records -> #hook-launcher via stdin -- "A plugin's hook payload goes to bravos hook in the workspace it names: a fixed argv (no shell; on Windows cmd.exe with those plain words from the plugin's own registration, see runBravos), the payload on stdin only"
 const read = async () => {
   const chunks = [];
   for await (const c of process.stdin) chunks.push(c);
@@ -30,7 +38,7 @@ try {
       /* no literals yet: ask bravos */
     }
   }
-  const child = execFile('bravos', ['hook', ...process.argv.slice(2)], { cwd, timeout: 8000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+  const child = runBravos(['hook', ...process.argv.slice(2)], { cwd, timeout: 8000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
     try {
       const last = String(stdout).trim().split('\n').pop() || '{}';
       if (err) allow();

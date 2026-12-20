@@ -1,6 +1,6 @@
 // @comment -- "What Bravos reads when a folder is not a git repository, or is one with no commit yet: whether git can answer for it (a work tree with a HEAD), the folder's own files walked from disk (dependency, cache, build and runtime-state folders skipped, a fixed cap on how many), a stable id for the folder (a hash of its real path, so receipts and dashboard records from it are its own), and a state folder for it on this machine under the Bravos home (what a clone keeps under its git directory). Read-only except the state folder, which is created on request. No git is needed and none is assumed."
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './proc.mjs';
 import { mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

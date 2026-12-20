@@ -1,7 +1,8 @@
-// @comment -- "Security decision records at edit time (records part two). Before an edit: the first edit in a session to a file an adopted record covers is refused once, with the record's id, path, adopters, rules and not-a-bug list, so the agent reads the decision before it changes the code; the next attempt goes through. After an edit: a new exposure of a record rule's threat, or a removed check of one, is a card for the developer and a line for the agent; and, from the first session, the first edit of a module the ledger says needs a record and has none gets one line per module per session (security-relevant code outside the ledger, or with no ledger yet, one line per file per session). Everything here only reads the repository and writes one small session file under the git directory; any failure means allow and say nothing."
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+// @comment -- "Security decision records at edit time (records part two). Before an edit: the first edit in a session to a file an adopted record covers is refused once, with a short card for the person (hooks/lib/hook-card.mjs) and then the record's id, path, adopters, rules and not-a-bug list, so the agent reads the decision before it changes the code; the next attempt goes through. After an edit: a new exposure of a record rule's threat, or a removed check of one, is a card for the developer and a line for the agent; and, from the first session, the first edit of a module the ledger says needs a record and has none gets one line per module per session (security-relevant code outside the ledger, or with no ledger yet, one line per file per session). Everything here only reads the repository and writes one small session file under the git directory; any failure means allow and say nothing."
+import { cardLines, cardText } from './hook-card.mjs';
+import { realNearest, spawnSync } from './proc.mjs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { logicalFile, touchedFiles } from './cards.mjs';
 import { moduleForFile, readLedger } from './ledger.mjs';
 import { adoptedRecords, allRecords, appWide, recordsForFile, ruleOfThreat } from './records.mjs';
@@ -99,21 +100,10 @@ export function ruleThreats(root, records) {
   return out;
 }
 
-// @comment -- "The tool input with each absolute file path resolved to its real path (for a file that does not exist yet, its folder's), so a path through a link (a symlinked checkout, macOS /tmp and /var) matches the repository root git reports. Only the path fields agents use (file_path, notebook_path, filePath, path, Path, target_file, TargetFile, paths) are touched; anything unresolvable is left as it was."
+// @comment -- "The tool input with each absolute file path resolved to its real path (for a file that does not exist yet, its nearest folder's), so a path through a link (a symlinked checkout, macOS /tmp and /var) or a Windows short name (RUNNER~1) matches the repository root git reports. Only the path fields agents use (file_path, notebook_path, filePath, path, Path, target_file, TargetFile, paths) are touched; anything unresolvable is left as it was."
 export function realInput(toolInput) {
   if (!toolInput || typeof toolInput !== 'object') return toolInput;
-  const real = (p) => {
-    if (typeof p !== 'string' || !isAbsolute(p)) return p;
-    try {
-      return realpathSync(p);
-    } catch {
-      try {
-        return join(realpathSync(dirname(p)), basename(p));
-      } catch {
-        return p;
-      }
-    }
-  };
+  const real = (p) => (typeof p !== 'string' || !isAbsolute(p) ? p : realNearest(p));
   const out = { ...toolInput };
   for (const k of ['file_path', 'notebook_path', 'filePath', 'path', 'Path', 'target_file', 'TargetFile']) if (k in toolInput) out[k] = real(toolInput[k]);
   if (Array.isArray(toolInput.paths)) out.paths = toolInput.paths.map(real);
@@ -159,7 +149,20 @@ export function guardDecision({ root, toolInput, state, records, files: given = 
   const read = { ...state.read };
   for (const { files: fs } of first.values()) for (const f of fs) read[f] = now;
   const shown = [...first.values()];
+  const ids = shown.map((x) => `${x.record.id} (${x.record.module})`);
+  const named = [...new Set(shown.flatMap((x) => x.files))];
+  const card = cardText(cardLines({
+    name: 'Bravos record guard',
+    what: `${via === 'shell' ? 'command' : 'edit'} paused once`,
+    why: [
+      `${named.length === 1 ? named[0] : `${named.length} files`} ${named.length === 1 ? 'is' : 'are'} covered by ${ids.length === 1 ? 'a security decision record' : 'security decision records'} your team approved: ${ids.join(', ')}.`,
+      'The agent reads the record before changing this code. The next try goes through.',
+    ],
+    next: 'the agent checks the change against the record’s rules and tries again. If what you asked for goes against a rule, it asks you first.',
+  }));
   const refuse = [
+    card,
+    '',
     `Bravos stopped this ${via === 'shell' ? 'shell command' : 'edit'} once: ${via === 'shell' ? 'it writes ' : ''}${[...new Set(shown.flatMap((x) => x.files))].join(', ')}${via === 'shell' ? ',' : ''} ${via === 'shell' ? (shown.length === 1 ? 'which is' : 'which are') : (shown.length === 1 ? 'is' : 'are')} covered by an adopted security decision record, the team's standard for this code. Read it before you change anything here:`,
     '',
     ...shown.map((x) => recordBrief(x.record)).join('\n\n').split('\n'),
@@ -306,16 +309,18 @@ export function ruleChanges(root, files, threats) {
 /** The key a record card is shown once under, in the cards' seen file. */
 export const recordCardKey = (c) => `record|${c.kind}|${c.record.id}|${c.rule.id}|${c.file}`;
 
-// @comment -- "A record card for the developer's terminal: which rule, of which record and who adopted it, where, and what to do. Text from annotations and records is already cleaned to one line by the records library."
-export function renderRecordCard(c) {
+// @comment -- "A record card for the developer, in the look every Bravos hook shares (hooks/lib/hook-card.mjs): which rule, of which record and who adopted it, where, and what to do. Text from annotations and records is already cleaned to one line by the records library."
+export function renderRecordCard(c, { color = false } = {}) {
   const where = `${c.file}${c.line ? `:${c.line}` : ''}`;
-  const head = c.kind === 'break' ? `${c.record.id} ${c.rule.id} looks broken in ${where}` : `${c.record.id} ${c.rule.id}: its check was removed from ${where}`;
-  return [
-    `┌ ${head}`,
-    `│ "${c.rule.text}"`,
-    `│ ${c.record.module}, ${approvedHow(c.record)} (${c.record.file})`,
-    `└ Fix the code, or the record's owner changes the record and the new text is approved.`,
-  ].join('\n');
+  return cardText(cardLines({
+    name: 'Bravos decision record',
+    what: c.kind === 'break' ? `${c.record.id} ${c.rule.id} looks broken` : `${c.record.id} ${c.rule.id} lost its check`,
+    alert: c.kind === 'break',
+    why: [c.kind === 'break' ? `This edit goes against a rule your team approved, in ${where}.` : `This edit removed the code that kept a rule your team approved, in ${where}.`],
+    text: [`"${c.rule.text}"`],
+    facts: [['Record:', `${c.record.module}, ${approvedHow(c.record)} (${c.record.file})`]],
+    next: "fix the code, or the record's owner changes the record and the new text is approved.",
+  }), color);
 }
 
 // @comment -- "What the agent is told about record cards: say it now, in plain words, before going on; a change the person still insists on stays recorded as an open exposure with @audit, never accepted, and bravos rules shows the rule as breaks (from code) until the code or the record changes."

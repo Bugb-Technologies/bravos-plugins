@@ -14,7 +14,7 @@
 // Text that sits on its own background (severity badges, key chips, the watch
 // header bar) is a fixed pair and is drawn from FIXED in every theme.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './proc.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

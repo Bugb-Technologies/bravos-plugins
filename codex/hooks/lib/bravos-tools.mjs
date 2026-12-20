@@ -2,6 +2,9 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { envKey, pathOf, withPath } from './proc.mjs';
+
+const envKeyOfPath = (env) => envKey(env, 'PATH');
 
 const WIN = process.platform === 'win32';
 
@@ -25,7 +28,8 @@ const executable = (file) => {
 // @comment -- "Bravos's own copy of a tool, by its full path in $BRAVOS_HOME/tools/bin (a link bravos setup keeps current), or null when setup has not put it there. On Windows the link is a .cmd or .exe beside it."
 export function ownTool(name, env = process.env) {
   const dir = toolsBin(env);
-  for (const file of WIN ? [`${name}.exe`, `${name}.cmd`, name] : [name]) {
+  // Windows runs only a .exe or .cmd; npm's extensionless sh shim beside them cannot run there.
+  for (const file of WIN ? [`${name}.exe`, `${name}.cmd`] : [name]) {
     if (executable(join(dir, file))) return join(dir, file);
   }
   return null;
@@ -45,8 +49,8 @@ export function readManifest(env = process.env) {
 // @mitigates #own-tools against #tool-substitution using #own-tool-copies -- "Bravos's tools folder goes in front of PATH for every process it starts, so a guardlink or bravos-cxg earlier on the developer's PATH is not the one Bravos runs"
 export function withBravosTools(env = process.env) {
   const bin = toolsBin(env);
-  const rest = String(env.PATH ?? '').split(delimiter).filter((d) => d && d !== bin);
-  const out = { ...env, PATH: [bin, ...rest].join(delimiter) };
+  const rest = pathOf(env).split(delimiter).filter((d) => d && d !== bin);
+  const out = withPath(env, [bin, ...rest].join(delimiter));
   if (existsSync(cxgPython(env))) out.CXG_PYTHON = cxgPython(env);
   if (existsSync(browsersDir(env))) out.PLAYWRIGHT_BROWSERS_PATH = browsersDir(env);
   return out;
@@ -55,6 +59,6 @@ export function withBravosTools(env = process.env) {
 // @comment -- "Puts Bravos's own tools in front for this process and everything it starts (process.env, in place). Each hook entry and each script Bravos runs as a program calls it first thing, so the bare guardlink and bravos-cxg calls throughout the hooks resolve to Bravos's copies. Named prefer…, never use…: these files are linted by the repository's own ESLint, and React's rules-of-hooks fails any call to a use* function outside a component (it broke a Next.js app's CI as useBravosTools)."
 export function preferBravosTools(env = process.env) {
   const next = withBravosTools(env);
-  for (const k of ['PATH', 'CXG_PYTHON', 'PLAYWRIGHT_BROWSERS_PATH']) if (next[k] !== undefined) env[k] = next[k];
+  for (const k of [envKeyOfPath(next), 'CXG_PYTHON', 'PLAYWRIGHT_BROWSERS_PATH']) if (next[k] !== undefined) env[k] = next[k];
   return env;
 }

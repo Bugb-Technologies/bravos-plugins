@@ -1,5 +1,5 @@
 // @comment -- "Tells people when a newer Bravos is published. At most once a day the session hook starts a detached fetch of the latest version from the npm registry (the request npm install itself makes; nothing about the person or the repository is sent) and keeps the answer in ~/.bravos/update-check.json. The briefing, the banner and the coach read that file, and the installed CLI's and the repository's versions, with file reads only. Dependency-free; off with BRAVOS_UPDATE_CHECK=off and in CI."
-import { spawn } from 'node:child_process';
+import { baseEnv, pathOf, spawn } from './proc.mjs';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -54,9 +54,17 @@ function writeUpdate(home, record) {
 
 // @comment -- "The installed CLI's version without starting it: find bravos on PATH, follow the link npm made, and read the version from the package.json named @bugb-technologies/bravos above it. Null when there is none."
 export function cliVersion(env = process.env) {
-  for (const dir of String(env.PATH ?? '').split(delimiter).filter(Boolean)) {
+  for (const dir of pathOf(env).split(delimiter).filter(Boolean)) {
     const bin = join(dir, process.platform === 'win32' ? 'bravos.cmd' : 'bravos');
     if (!existsSync(bin)) continue;
+    // Windows: npm's bravos.cmd is a shim beside its node_modules, not a link into the package.
+    const beside = join(dir, 'node_modules', ...PACKAGE.split('/'), 'package.json');
+    if (process.platform === 'win32' && existsSync(beside)) {
+      try {
+        const j = JSON.parse(readFileSync(beside, 'utf8'));
+        if (j?.name === PACKAGE) return isVersion(j.version) ? j.version : null;
+      } catch { /* read the usual way below */ }
+    }
     try {
       let d = dirname(realpathSync(bin));
       for (let i = 0; i < 6; i++) {
@@ -93,7 +101,7 @@ export function checkUpdates({ env = process.env, now = Date.now() } = {}) {
     const last = readUpdate(home);
     if (last && now - last.checkedAt < CHECK_EVERY_MS) return false;
     writeUpdate(home, { latest: last?.latest ?? null, checkedAt: new Date(now).toISOString() });
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--fetch'], { detached: true, stdio: 'ignore', env: { PATH: env.PATH ?? '', HOME: home, ...(env.BRAVOS_UPDATE_URL_FOR_TESTS ? { BRAVOS_UPDATE_URL_FOR_TESTS: env.BRAVOS_UPDATE_URL_FOR_TESTS } : {}) } });
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--fetch'], { detached: true, stdio: 'ignore', env: baseEnv(env, { HOME: home, ...(env.BRAVOS_UPDATE_URL_FOR_TESTS ? { BRAVOS_UPDATE_URL_FOR_TESTS: env.BRAVOS_UPDATE_URL_FOR_TESTS } : {}) }) });
     child.unref();
     return true;
   } catch {

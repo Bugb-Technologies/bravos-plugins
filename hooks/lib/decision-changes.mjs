@@ -1,5 +1,5 @@
 // @comment -- "Decision changes: the one check that says when a change may need a security decision record (an SDR) that the records do not hold yet, used after an edit (the cards hook, once per record or module per session) and over a whole branch (bravos records audit --base). It compares each changed file with a base (HEAD after an edit, the merge base for a branch) and reads only what Bravos already knows, never a framework, a table or a module by name: new threat-model claims about data, flows and trust boundaries (@handles, @flows, @boundary), new code that decides access or reaches outside (the module proposal's own signal), and new code in a feature folder no ledger row and no record covers. Each change is aimed at a target: amend the record that covers the file, a ledger module marked optional that now decides something, a new module, or code no module owns (with the records that name the same asset). It decides nothing: the agent asks the person, and only a person's words become a rule. Reads the repository and git only; never throws."
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './proc.mjs';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { logicalFile } from './cards.mjs';
@@ -9,7 +9,7 @@ import { appWide, recordsForFile } from './records.mjs';
 
 export const DECISION_SCHEMA = 'bravos.decision-changes/v1';
 const MAX_BYTES = 2 * 1024 * 1024;
-const MAX_FILES = 400;
+export const MAX_FILES = 400;
 const MAX_ITEMS = 4;
 
 // Documents, tests and fixtures describe or exercise a decision; they never make one.

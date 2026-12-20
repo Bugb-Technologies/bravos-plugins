@@ -43,7 +43,7 @@ export function globMatch(glob, file) {
   return new RegExp(`^${re}$`).test(String(file ?? '').replace(/^\.\//, ''));
 }
 
-// @comment -- "Reads committed files from the working tree: only regular files that sit, after links are resolved, where their name says inside the repository, and at most 1 MB each. A planted link is skipped, never followed."
+// @comment -- "Reads committed files from the working tree: only regular files that sit, after links are resolved, where their name says inside the repository, and at most 1 MB each. A planted link is skipped, never followed. Line ends are read as LF, as git stores them."
 export function treeReader(root) {
   let base;
   try {
@@ -64,7 +64,8 @@ export function treeReader(root) {
       const abs = regular(rel);
       if (!abs) return null;
       try {
-        return readFileSync(abs, 'utf8');
+        // Git for Windows checks text out with CRLF (core.autocrlf); git's own copy, which approvals hash, has LF.
+        return readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
       } catch {
         return null;
       }

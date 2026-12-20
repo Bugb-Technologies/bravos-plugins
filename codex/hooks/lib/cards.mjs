@@ -1,5 +1,6 @@
 // @comment -- "Threat cards: right after an edit, a new critical or high @exposes claim that no test has confirmed or refuted is shown to the developer as a card in their terminal (the hook's systemMessage), and the agent is told to raise it and recommend confirming it. Only lines that are not in the last commit count, so existing claims never raise a card; each threat raises one card per clone (recorded under the git directory). Reads files, git's HEAD copy and the local ledger; never runs guardlink, never runs a test and never contacts the network. Dependency-free."
-import { spawn, spawnSync } from 'node:child_process';
+import { cardLines, cardText } from './hook-card.mjs';
+import { realNearest, spawn, spawnSync } from './proc.mjs';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,10 +22,12 @@ export const cardsFile = (commonDir) => join(commonDir, 'bravos', 'cards.json');
 // @mitigates #threat-cards against #out-of-repo-read using #repo-bound-paths -- "touchedFiles() keeps only paths that resolve inside the repository root and outside .git, so a crafted tool payload cannot make the hook read other files"
 export function touchedFiles(root, toolInput) {
   const out = new Set();
+  // The root as a real path, as realInput makes the edit's paths, so a Windows short name on either side still matches.
+  const top = realNearest(root);
   const add = (p) => {
     if (typeof p !== 'string' || !p.trim()) return;
     const abs = isAbsolute(p) ? resolve(p) : resolve(root, p.trim());
-    const rel = relative(root, abs);
+    const rel = relative(top, realNearest(abs));
     if (!rel || rel.startsWith('..') || isAbsolute(rel) || rel.split(sep).includes('.git')) return;
     out.add(rel.split(sep).join('/'));
   };
@@ -123,39 +126,26 @@ export function writeSeen(commonDir, seen) {
 // Only printable text from an annotation reaches the terminal or the agent.
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
-function wrap(text, width) {
-  const out = [];
-  let line = '';
-  for (const word of text.split(' ')) {
-    if (!word) continue;
-    if ((line + ' ' + word).trim().length > width) {
-      if (line) out.push(line);
-      line = word.length > width ? word.slice(0, width) : word;
-    } else line = (line + ' ' + word).trim();
-  }
-  if (line) out.push(line);
-  return out;
-}
-
-// @comment -- "One card as plain text in a box, for the developer's terminal: severity, the description, the claim and where it is, the state, and one next step (bravos-prove when a test target is recorded, else bravos-env first). Annotation text is cleaned of control and invisible characters first."
+// @comment -- "One card for the developer, in the look every Bravos hook shares (hooks/lib/hook-card.mjs; in colour where Claude Code's terminal draws it, the severity in Alert Red when critical): severity, the description, the claim and where it is, the state, and one next step (bravos-prove when a test target is recorded, else bravos-env first). Annotation text is cleaned of control and invisible characters first."
 // @exposes #threat-cards to #terminal-escape-injection [low] cwe:CWE-150 -- "renderCard() and agentLine() draw the description, threat and asset ids that newExposures() read from a file's @exposes line, text anyone who can edit the repository controls, into the developer's terminal and the agent's context"
 // @mitigates #threat-cards against #terminal-escape-injection using #printable-text-only -- "clean() removes control, bidirectional and invisible characters and caps the length before any annotation text is drawn"
-export function renderCard(x, { target = false, harness = 'claude', width = 58 } = {}) {
+export function renderCard(x, { target = false, harness = 'claude', color = false } = {}) {
   const k = (n) => skillName(harness, n);
   const sev = x.severity === 'critical' ? 'CRITICAL' : 'HIGH';
   const where = `${clean(x.file, 120)}${x.line ? `:${x.line}` : ''}`;
-  const body = [
-    `${sev} · new threat, not confirmed yet`,
-    '',
-    ...wrap(clean(x.description, 400) || `${clean(x.threat, 60)} on ${clean(x.asset, 60)}`, width),
-    `${clean(x.threat, 60)} on ${clean(x.asset, 60)}${x.cwe ? ` · cwe:${x.cwe}` : ''}`,
-    ...wrap(where, width),
-    '',
-    'state  untested · found in this session',
-    target ? `next   ${k('bravos-prove')} to confirm it on the recorded target` : `next   ${k('bravos-env')} to set up a test target, then ${k('bravos-prove')}`,
-  ];
-  const w = Math.max(...body.map((l) => l.length));
-  return ['╭' + '─'.repeat(w + 2) + '╮', ...body.map((l) => `│ ${l.padEnd(w)} │`), '╰' + '─'.repeat(w + 2) + '╯'].join('\n');
+  return cardText(cardLines({
+    name: 'Bravos threat card',
+    what: `${sev}, not confirmed yet`,
+    alert: sev === 'CRITICAL',
+    why: [`This edit recorded a new ${sev.toLowerCase()}-severity threat, and no test has confirmed or ruled it out yet.`],
+    text: [clean(x.description, 400) || `${clean(x.threat, 60)} on ${clean(x.asset, 60)}`],
+    facts: [
+      ['Threat:', `${clean(x.threat, 60)} on ${clean(x.asset, 60)}${x.cwe ? ` · cwe:${x.cwe}` : ''}`],
+      ['Where:', where],
+      ['State:', 'untested, found in this session'],
+    ],
+    next: target ? `${k('bravos-prove')} to confirm it on the recorded target` : `${k('bravos-env')} to set up a test target, then ${k('bravos-prove')}`,
+  }), color);
 }
 
 // @comment -- "What the agent is told for the new cards: raise each in this reply, in plain words, and recommend confirming it now; never confirm, refute or accept it itself."
@@ -197,14 +187,17 @@ export function notifierApp(env = process.env) {
 }
 
 // Started and left: the notifier quits by itself once the notification is posted, and the hook never waits for it.
-function startDetached(cmd, args) {
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+function startDetached(cmd, args, env = process.env) {
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', env, windowsHide: true });
   child.on('error', () => {});
   child.unref();
 }
 
-// @comment -- "An opt-in desktop notification (bravos prefs set notify on). macOS: the Bravos notifier app when bravos setup staged it, so the notification shows as Bravos with its icon, and a click opens the repository's dashboard when one is built; otherwise osascript (shown as Script Editor). Linux: notify-send. The text is always passed as arguments to a fixed program, never spliced into a script, and nothing is waited on. Returns which way it went (notifier, osascript, notify-send) or null; deps are for tests."
-// @mitigates #threat-cards against #notification-script-injection using #argv-only -- "notify() passes the title and text as arguments to the Bravos notifier, osascript's fixed script or notify-send after --, so annotation text is never parsed as AppleScript or options"
+// @comment -- "Windows has no notify-send: an alert is a toast shown through Windows PowerShell's own WinRT API, under PowerShell's registered app id. The script is fixed; the title and text reach it only as environment variables (BRAVOS_ALERT_TITLE, BRAVOS_ALERT_BODY), XML-escaped inside it, so no annotation text is ever parsed as PowerShell or as toast markup. src/setup.ts and hooks/lib/cards.mjs hold the same script (tests/cards.test.ts holds them equal)."
+export const WINDOWS_TOAST = `$ErrorActionPreference = 'Stop'; [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; $t = [System.Security.SecurityElement]::Escape($env:BRAVOS_ALERT_TITLE); $b = [System.Security.SecurityElement]::Escape($env:BRAVOS_ALERT_BODY); $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>"); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))`;
+
+// @comment -- "An opt-in desktop notification (bravos prefs set notify on). macOS: the Bravos notifier app when bravos setup staged it, so the notification shows as Bravos with its icon, and a click opens the repository's dashboard when one is built; otherwise osascript (shown as Script Editor). Linux: notify-send. Windows: a toast through Windows PowerShell (WINDOWS_TOAST). The text is always passed as arguments (on Windows as environment variables) to a fixed program or script, never spliced into one, and nothing is waited on. Returns which way it went (notifier, osascript, notify-send, powershell) or null; deps are for tests."
+// @mitigates #threat-cards against #notification-script-injection using #argv-only -- "notify() passes the title and text as arguments to the Bravos notifier, osascript's fixed script or notify-send after --, and on Windows as environment variables WINDOWS_TOAST XML-escapes, so annotation text is never parsed as AppleScript, PowerShell or options"
 export function notify(card, repo, { platform = process.platform, env = process.env, root = null, start = startDetached, run = spawnSync } = {}) {
   const title = `${card.severity === 'critical' ? 'Critical' : 'High'} threat found · ${clean(repo, 40)}`;
   const text = `${clean(card.file, 80)}${card.line ? `:${card.line}` : ''} · ${clean(card.description, 140) || clean(card.threat, 60)}. Not confirmed yet.`;
@@ -223,6 +216,10 @@ export function notify(card, repo, { platform = process.platform, env = process.
     if (platform === 'linux') {
       run('notify-send', ['--', title, text], { timeout: 3000, stdio: 'ignore' });
       return 'notify-send';
+    }
+    if (platform === 'win32') {
+      start('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_TOAST], { ...env, BRAVOS_ALERT_TITLE: title, BRAVOS_ALERT_BODY: text });
+      return 'powershell';
     }
   } catch {
     /* a notification is a convenience */
