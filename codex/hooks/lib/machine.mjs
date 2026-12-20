@@ -12,7 +12,7 @@
 //   - an id that is empty, all zeros, or the wrong shape.
 
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './proc.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 export const MACHINE_LABEL = 'bravos-machine-v1:';

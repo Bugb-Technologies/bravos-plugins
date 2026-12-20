@@ -1,6 +1,6 @@
 // @comment -- "Pure text builder for the session-start briefing, collect() which gathers its read-only guardlink, git and gh facts concurrently under a shared deadline (and renews a signed-in machine's device licence when it is due, through refresh.mjs — the one write it makes, to $BRAVOS_HOME only), and the runJson/runJsonAsync spawn wrappers; dependency-free so it can be copied verbatim into target repos."
 import { prePrOptedIn } from './agent-io.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { pathOf, spawn, spawnSync } from './proc.mjs';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -610,7 +610,7 @@ export async function runJsonAsync(cmd, args, { cwd, timeoutMs = 10000, env = pr
 }
 
 function whichOnPath(name, env) {
-  for (const dir of (env.PATH ?? '').split(delimiter)) {
+  for (const dir of pathOf(env).split(delimiter)) {
     if (!dir) continue;
     try {
       accessSync(join(dir, name), constants.X_OK);

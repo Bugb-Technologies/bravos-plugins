@@ -1,6 +1,6 @@
 // @comment -- "Claude plugin's directory-compliant record guard entrypoint. Resolve CLAUDE_PROJECT_DIR or cwd to the checkout root (including worktrees); only a .guardlink/records directory enables it. Delegate decisions to bravos hook record-guard and its existing shared library, never duplicate the guard. A missing CLI or any launch failure is a silent no-op. Stdin is passed on byte for byte (read first, for the shell fast path); the child has a 10-second timeout and fixed arguments without a shell."
 // @flows #records -> #hook-launcher via stdin -- "The original Claude payload goes unchanged to the installed record guard, with fixed argv and no shell interpolation"
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './lib/proc.mjs';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';

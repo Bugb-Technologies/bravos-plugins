@@ -2,12 +2,14 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { ownTool, toolsBin } from './bravos-tools.mjs';
+import { WIN, pathExts, pathOf, withPath } from './proc.mjs';
 
 // The tools Bravos keeps its own copies of ($BRAVOS_HOME/tools, hooks/lib/bravos-tools.mjs).
 export const OWN_TOOLS = new Set(['guardlink', 'bravos-cxg']);
 
 export function cargoBinDir(env) {
-  const root = env.CARGO_INSTALL_ROOT || env.CARGO_HOME || (env.HOME ? join(env.HOME, '.cargo') : null);
+  const home = env.HOME || (WIN ? env.USERPROFILE : null);
+  const root = env.CARGO_INSTALL_ROOT || env.CARGO_HOME || (home ? join(home, '.cargo') : null);
   return root ? join(isAbsolute(root) ? root : resolve(root), 'bin') : null;
 }
 
@@ -20,6 +22,12 @@ const executable = (file) => {
     return false;
   }
 };
+
+// The file name runs as in dir: name itself, or on Windows name with the first PATHEXT extension that is there (guardlink.cmd, bravos-cxg.exe).
+export function inDir(dir, name, env = process.env) {
+  for (const ext of WIN ? pathExts(env) : ['']) if (executable(join(dir, name + ext))) return join(dir, name + ext);
+  return null;
+}
 
 // cargo's folder, for bravos-cxg: other tools are found on PATH only.
 export function fallbackDirs(name, env) {
@@ -34,12 +42,14 @@ export function findTool(name, env = process.env, { fallback = true } = {}) {
     const own = ownTool(name, env);
     if (own) return { path: own, onPath: false, dir: toolsBin(env), own: true };
   }
-  for (const dir of String(env.PATH ?? '').split(delimiter)) {
-    if (dir && executable(join(dir, name))) return { path: join(dir, name), onPath: true, dir, own: false };
+  for (const dir of pathOf(env).split(delimiter)) {
+    const file = dir && inDir(dir, name, env);
+    if (file) return { path: file, onPath: true, dir, own: false };
   }
   if (!fallback) return null;
   for (const dir of fallbackDirs(name, env)) {
-    if (executable(join(dir, name))) return { path: join(dir, name), onPath: false, dir, own: false };
+    const file = inDir(dir, name, env);
+    if (file) return { path: file, onPath: false, dir, own: false };
   }
   return null;
 }
@@ -47,17 +57,21 @@ export function findTool(name, env = process.env, { fallback = true } = {}) {
 /** env with the tool's folder on PATH, so the tool and what it starts are found: in front for Bravos's own folder, at the end for a fallback folder. */
 export function withToolDir(env, found) {
   if (!found || found.onPath) return env;
-  if (found.own) return { ...env, PATH: [found.dir, ...String(env.PATH ?? '').split(delimiter).filter((d) => d && d !== found.dir)].join(delimiter) };
-  return { ...env, PATH: [env.PATH, found.dir].filter(Boolean).join(delimiter) };
+  if (found.own) return withPath(env, [found.dir, ...pathOf(env).split(delimiter).filter((d) => d && d !== found.dir)].join(delimiter));
+  return withPath(env, [pathOf(env), found.dir].filter(Boolean).join(delimiter));
 }
 
 /** How to put the folder on PATH for good, in the person's own shell: ~/.zshenv for zsh, which every zsh reads. */
-export function pathFix(dir, env) {
+export function pathFix(dir, env, win = WIN) {
+  if (win) return windowsPathFix(dir);
   const shown = env.HOME && dir.startsWith(env.HOME + '/') ? `$HOME${dir.slice(env.HOME.length)}` : dir;
   const shell = String(env.SHELL ?? '').split('/').pop();
   if (shell === 'fish') return `fish_add_path ${shown}`;
   return `echo 'export PATH="${shown}:$PATH"' >> ${shell === 'bash' ? '~/.bash_profile' : shell === 'zsh' ? '~/.zshenv' : '~/.profile'}`;
 }
+
+// @comment -- "The PATH fix on Windows: one PowerShell line that adds the folder to the user's own Path (not the machine's, and not setx, which cuts a long Path at 1024 characters), for every new terminal."
+export const windowsPathFix = (dir) => `powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';${dir.replace(/'/g, "''")}', 'User')"`;
 
 // @comment -- "The briefing's bravos-cxg line when a bravos-cxg is installed but it is not Bravos's own (on PATH, or in cargo's folder): Bravos does not run the person's own bravos-cxg, so the agent is told to run bravos setup, which installs Bravos's copy under ~/.bravos/tools and leaves theirs alone. Null when Bravos's own bravos-cxg is there, or no bravos-cxg is installed at all (the upkeep line covers that)."
 export function cxgPathLine(found, env) {

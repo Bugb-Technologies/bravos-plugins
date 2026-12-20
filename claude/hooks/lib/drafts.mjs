@@ -1,5 +1,5 @@
 // @comment -- "Background drafting of security decision records (records round two, PR 3): which modules of the reviewed ledger need a record and have none, which already have a draft waiting (a bravos/record-<module> branch, or its open pull request), and how many may be drafted now. At most a few per run and a few waiting at once, so a large repository is not flooded, and never two drafts for one module. Bravos runs no model: a coding agent writes each draft in a subagent from the application's record (SDR-0), what people say and the code, and draft-check.mjs holds it to its sources. Reads git and the repository only; never throws to a hook."
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './proc.mjs';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DECISION_PLACEHOLDER } from './draft-check.mjs';

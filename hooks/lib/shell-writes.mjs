@@ -1,8 +1,8 @@
 // @comment -- "The record guard around shell calls (1.29.5): an agent that writes a covered file through the shell (a redirect, tee, sed -i, cp or mv onto it, truncate, dd of=, an interpreter one-liner that opens it for writing) is stopped once before the call, as an edit is; and after every shell call the covered files whose content changed since the last look are found, so their rules are handed over even when the command hid the write. Before: shellWriteTargets reads the obvious forms exactly; when a command also holds a write whose target it cannot read (a variable, an expression: python3 - <<EOF … open(p,'w')), every covered path the command names counts as written, so it is refused once too (a false refusal costs one stop, a miss costs the rule). A command that names no covered path, or hides it entirely, goes through and the after-call check catches it. After: snapshot hashes only the covered files that differ from HEAD (git diff, untracked files), so it stays cheap. The fast path's literals let the shell skip bravos for a command that names no covered path."
-import { spawnSync } from 'node:child_process';
+import { realNearest, spawnSync } from './proc.mjs';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { appWide, recordsForFile } from './records.mjs';
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -156,23 +156,8 @@ function namedPaths(command) {
 export function coveredShellWrites(root, cwd, command, records) {
   const binding = (records ?? []).filter((r) => r?.state === 'adopted' && !appWide(r));
   if (!binding.length) return [];
-  // Real paths on both sides, so a folder reached through a link (macOS /var and /private/var) still matches the repository git reports.
-  const real = (p) => {
-    // The nearest folder that exists, made real, with the rest of the path kept (a new file, or a new folder for it).
-    let head = p;
-    const tail = [];
-    for (let i = 0; i < 64; i++) {
-      try {
-        return join(realpathSync(head), ...tail);
-      } catch {
-        const up = dirname(head);
-        if (up === head) return p;
-        tail.unshift(basename(head));
-        head = up;
-      }
-    }
-    return p;
-  };
+  // Real paths on both sides, so a folder reached through a link (macOS /var and /private/var) or a Windows short name still matches the repository git reports.
+  const real = (p) => realNearest(p);
   const top = real(root);
   const base = real(cwd || root);
   const out = new Set();

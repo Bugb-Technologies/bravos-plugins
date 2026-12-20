@@ -1,7 +1,7 @@
 // @comment -- "Security decision records: one Markdown document per module or feature under .guardlink/records/ (SDR-n-<module>.md), written by people, saying what was decided for that module, the rules that follow, why, and what looks like a bug but is not. A record binds agents only once a named person adopted it; each adoption (.guardlink/records-answers/<name>.json) carries the fingerprint of the text adopted, so a record changed afterwards reads as changed, not adopted. This one file holds the format, the fingerprint, the rule that turns adoptions into states, which record covers a file, and the check. It imports only small libraries beside it (repo-files, secrets, draft-check, kinds), so the CLI, the briefing and later the hooks and the gate all read records the same way."
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './proc.mjs';
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { globMatch, oneLine, sha, treeReader, validGlob } from './repo-files.mjs';
 import { an, scanPaths, scanSecrets } from './secrets.mjs';
@@ -342,7 +342,7 @@ export function approvalContext(root, base = null) {
   // A default branch this clone cannot read (a shallow or damaged clone) is treated as absent, never guessed at.
   if (!git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) return null;
   const common = git(root, ['rev-parse', '--git-common-dir'])?.trim();
-  const dir = common ? (common.startsWith('/') ? common : join(root, common)) : null;
+  const dir = common ? (isAbsolute(common) ? common : join(root, common)) : null;
   let asOf = null;
   let review = { enforced: null, reason: 'not checked: bravos records check asks GitHub with gh when it is signed in', checkedAt: null };
   if (dir) {

@@ -1,5 +1,5 @@
 // @comment -- "The module ledger (records round two): .guardlink/records/README.md lists the application's modules, the code each covers, whether it makes security decisions (and so needs a security decision record), its owner and its record's status. A coding agent proposes the modules from the threat model and the folder layout (and, on the Team plan, the code graph it asks itself); a person reviews them in a pull request. Bravos writes only the Owner (from CODEOWNERS) and Record columns. Nothing here is enforced: the ledger feeds the briefing and the no-record nudge and never holds a pull request. Reads the repository and git only; never throws to a hook."
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './proc.mjs';
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { globMatch, oneLine, treeReader, validGlob } from './repo-files.mjs';
@@ -180,7 +180,8 @@ export const outsideModules = (f) => SKIP_TOP.test(String(f ?? ''));
 // Generic security domains: a module named for one of these decides who can see or do something.
 const DOMAINS = /^(auth|authn|authz|login|signin|signup|sign-up|session|account|user|member|team|org|organisation|organization|tenant|role|permission|access|admin|billing|payment|invoice|checkout|subscription|plan|integration|webhook|oauth|sso|saml|token|api-key|apikey|key|secret|credential|upload|file|export|import|share|sharing|invite|invitation|setting|profile|notification|email|audit)$/;
 // Code that decides access or reaches outside, seen in a module's files.
-const DECIDES = /\b(req\.user|currentUser|getServerSession|getSession|session\.user|isAdmin|hasRole|hasPermission|can\(|authorize|requireAuth|requireRole|permissions?\b|role\s*[!=]==|roles?\.includes|tenantId|orgId|organizationId|ownerId|jwt|bearer|apiKey|api_key|webhook|signature|fetch\(|axios|https?:\/\/|stripe|razorpay|S3Client|presign|password|bcrypt|encrypt|decrypt|public\s*:\s*true|isPublic|visibility)\b/i;
+// @comment -- "The trailing word boundary belongs to the alternatives that end in a word character; those that end in a bracket, a slash or an operator (can(, fetch(, http://, role ===) match without a word character after them."
+const DECIDES = /\b(?:(?:req\.user|currentUser|getServerSession|getSession|session\.user|isAdmin|hasRole|hasPermission|authorize|requireAuth|requireRole|permissions?|roles?\.includes|tenantId|orgId|organizationId|ownerId|jwt|bearer|apiKey|api_key|webhook|signature|axios|stripe|razorpay|S3Client|presign|password|bcrypt|encrypt|decrypt|public\s*:\s*true|isPublic|visibility)\b|can\(|fetch\(|https?:\/\/|role\s*[!=]==)/i;
 // @comment -- "The assets a file's security claims name, read only from real annotation lines: a line that starts with a comment marker (or nothing, in a .gal sidecar) and then the verb, in each verb's own shape (@exposes A to #t, @mitigates A against #t, @handles <class> on A, @flows A -> B, @boundary between A and B, @validates #c for A). Prose that merely contains '@exposes from' or '@handles pii' reads as nothing, so words like from, against, was or pii never become assets."
 const LINE_START = String.raw`^[ \t]*(?:(?:\/\/+|#+|\*+|\/\*+|--|;+|<!--|%|')[ \t]*)?`;
 const ASSET = String.raw`(#?[A-Za-z_][\w.-]*)`;

@@ -3,11 +3,13 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
 export const USER_HOOK_FILES = ['.claude/settings.json', '.codex/hooks.json'];
-// node "<path>.mjs" or node <path>.mjs, with the path's home written as ~, $HOME or ${HOME}.
-const NODE_SCRIPT = /\bnode\s+"?((?:~|\$\{?HOME\}?|\/)[^"\s]*\.mjs)"?/;
-const OURS = /\/\.(?:joseph|bravos)\/|\/\.bravos\/hooks\//;
+// node "<path>.mjs" or node <path>.mjs, with the path's home written as ~, $HOME, ${HOME} or %USERPROFILE%, or a full path (C:\ or C:/ on Windows).
+const NODE_SCRIPT = /\bnode(?:\.exe)?"?\s+"?((?:~|\$\{?HOME\}?|%USERPROFILE%|\/|[A-Za-z]:[\\/])[^"\s]*\.mjs)"?/;
+const OURS = /[\\/]\.(?:joseph|bravos)[\\/]|[\\/]\.bravos[\\/]hooks[\\/]/;
 
-const expand = (p, home) => p.replace(/^~(?=\/)/, home).replace(/^\$\{?HOME\}?(?=\/)/, home);
+const expand = (p, home) => p.replace(/^~(?=[\\/])/, home).replace(/^\$\{?HOME\}?(?=[\\/])/, home).replace(/^%USERPROFILE%(?=[\\/])/i, home);
+// How a path is shown: the home as ~, with forward slashes on every platform.
+const shown = (p, home) => (p.startsWith(home) ? `~${p.slice(home.length)}` : p).replace(/\\/g, '/');
 
 // @comment -- "The dead entries: [{ file, event, command, script }] for each hook command in the user's settings files that runs one of Bravos's or Joseph's scripts and whose script is missing. A command that is not ours, or whose script exists, is never listed; an unreadable settings file lists nothing."
 export function deadUserHooks(env = process.env) {
@@ -31,7 +33,7 @@ export function deadUserHooks(env = process.env) {
           if (!m) continue;
           const script = expand(m[1], home);
           if (!isAbsolute(script) || !OURS.test(script) || existsSync(script)) continue;
-          out.push({ file: join('~', rel), event, command, script: script.replace(home, '~') });
+          out.push({ file: `~/${rel}`, event, command, script: shown(script, home) });
         }
       }
     }
@@ -54,7 +56,7 @@ export function fixDeadHooks(env = process.env, now = new Date()) {
   const removed = [];
   const backups = [];
   for (const rel of USER_HOOK_FILES) {
-    const mine = dead.filter((d) => d.file === join('~', rel));
+    const mine = dead.filter((d) => d.file === `~/${rel}`);
     if (!mine.length) continue;
     const file = join(home, rel);
     const doc = JSON.parse(readFileSync(file, 'utf8'));

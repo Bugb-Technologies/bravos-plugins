@@ -1,13 +1,44 @@
 #!/usr/bin/env node
-// @comment -- "Entry for bravos-annotate: gathers git diff, guardlink worklist/coverage and open PRs via read-only spawnSync calls, runs pickSlice and prints bravos.slice/v2 JSON (coverage, coverage_detail, batches, tiers); dependency-free, copied into target repos with its annotations turned into plain comments."
+// @comment -- "Entry for bravos-annotate: gathers git diff, guardlink worklist/coverage and open PRs via read-only spawnSync calls (on Windows a .cmd launcher of git, guardlink or gh through cmd.exe, only with fixed words or a plain ref), runs pickSlice and prints bravos.slice/v2 JSON (coverage, coverage_detail, batches, tiers); dependency-free, copied into target repos with its annotations turned into plain comments."
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { pickSlice } from './lib/pick.mjs';
 
+// On Windows guardlink and gh are often .cmd launchers, which Node starts only through cmd.exe (CVE-2024-27980): the file is found on PATH the way Windows finds it (PATHEXT) and a .cmd or .bat runs through cmd.exe. Every argument this script passes is a fixed word, never input, so nothing needs escaping.
+const comspec = (env) => {
+  const of = (e, name) => e[Object.keys(e).find((k) => k.toUpperCase() === name) ?? name];
+  return of(env, 'COMSPEC') || of(process.env, 'COMSPEC') || `${of(env, 'SYSTEMROOT') || of(process.env, 'SYSTEMROOT') || 'C:\\Windows'}\\System32\\cmd.exe`;
+};
+
+function windowsCommand(cmd, args, env) {
+  const value = (name) => env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name];
+  const exts = String(value('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.toLowerCase()).filter(Boolean);
+  for (const dir of String(value('PATH') || '').split(';').filter(Boolean)) {
+    for (const ext of exts) {
+      const file = join(dir.replace(/^"(.*)"$/, '$1'), cmd + ext);
+      if (!existsSync(file)) continue;
+      // cmd.exe by its full path: the child's PATH can hold only a test's or a caller's own folder.
+      if (ext === '.cmd' || ext === '.bat') return [comspec(env), ['/d', '/s', '/c', `"${[`"${file}"`, ...args].join(' ')}"`], { windowsVerbatimArguments: true }];
+      return [file, args, {}];
+    }
+  }
+  return [cmd, args, {}];
+}
+
+// git the way Windows finds it too: git.exe runs directly, and a git.cmd launcher (a shim) through cmd.exe only when every
+// argument is a plain ref or option word, since --base is the caller's and cmd.exe would read a metacharacter in it.
+function git(args, options) {
+  if (process.platform !== 'win32') return spawnSync('git', args, options);
+  const [file, argv, extra] = windowsCommand('git', args, options.env ?? process.env);
+  if (extra.windowsVerbatimArguments && !args.every((a) => /^[\w./@~:-]+$/.test(a))) return { status: null, error: { code: 'EUNSAFE' }, stdout: '' };
+  return spawnSync(file, argv, { ...options, ...extra });
+}
+
 /** Read-only spawnSync wrapper (no shell, timeout, bounded buffer); mirrors hooks/lib/briefing.mjs runJson. */
 function runJson(cmd, args, { cwd, timeoutMs = 10000, env = process.env } = {}) {
-  const r = spawnSync(cmd, args, { cwd, env, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  const [file, argv, extra] = process.platform === 'win32' ? windowsCommand(cmd, args, env) : [cmd, args, {}];
+  const r = spawnSync(file, argv, { cwd, env, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], ...extra });
   if (r.error) {
     if (r.error.code === 'ETIMEDOUT') return { ok: false, error: `${cmd}: timed out after ${timeoutMs / 1000}s` };
     return { ok: false, error: `${cmd}: ${r.error.code ?? r.error.message}` };
@@ -59,13 +90,13 @@ const notes = [];
 
 let base = opts.base;
 if (!base) {
-  const r = spawnSync('git', ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { cwd, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = git(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { cwd, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
   base = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : 'origin/main';
 }
 
 // @comment -- "Review committed changes since the merge base and what is on disk, including the index and nonignored untracked files. Git's NUL-terminated path output preserves spaces and newlines. A missing remote base still permits reviewing local changes."
 const gitOptions = { cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
-const ancestor = spawnSync('git', ['merge-base', '--', base, 'HEAD'], gitOptions);
+const ancestor = git(['merge-base', '--', base, 'HEAD'], gitOptions);
 const from = ancestor.status === 0 ? ancestor.stdout.trim() : 'HEAD';
 if (ancestor.status !== 0) notes.push('no merge base for ' + base + '; reviewing changes since HEAD and untracked files');
 const changed = new Set();
@@ -73,7 +104,7 @@ for (const args of [
   ['diff', '--name-only', '-z', '--no-renames', from, '--'],
   ['ls-files', '-z', '--others', '--exclude-standard'],
 ]) {
-  const result = spawnSync('git', args, gitOptions);
+  const result = git(args, gitOptions);
   if (result.status === 0) {
     for (const path of result.stdout.split('\0')) if (path) changed.add(path);
   } else notes.push('git ' + args[0] + ' failed: ' + (result.error?.code ?? result.status));

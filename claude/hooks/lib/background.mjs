@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { provingChoice } from './proving.mjs';
 import { join } from 'node:path';
 import { bravosHome } from './palette.mjs';
-import { spawnSync } from 'node:child_process';
+import { baseEnv, spawnSync } from './proc.mjs';
 import { globalPrefsFile, readPrefs, readPrefsFile } from './prefs.mjs';
 import { findTool } from './tool-path.mjs';
 import { newer } from './update-check.mjs';
@@ -17,7 +17,7 @@ export const CXG_CONTAINMENT_MIN = '2.0.0';
 export function cxgContainment(env = process.env) {
   const found = findTool('bravos-cxg', env, { fallback: false });
   if (!found?.own) return { ok: false, version: null, own: false };
-  const r = spawnSync(found.path, ['--version'], { encoding: 'utf8', timeout: 10000, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' }, stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = spawnSync(found.path, ['--version'], { encoding: 'utf8', timeout: 10000, env: baseEnv(env), stdio: ['ignore', 'pipe', 'ignore'] });
   const version = /(\d+\.\d+\.\d+)/.exec(String(r.stdout ?? ''))?.[1] ?? null;
   return { ok: !!version && (version === CXG_CONTAINMENT_MIN || newer(version, CXG_CONTAINMENT_MIN)), version, own: true };
 }
