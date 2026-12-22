@@ -14,8 +14,10 @@ agree to these terms. If you do not agree, do not install or use it.
 2. Paid features
    The features the Software marks as Team features (at this version: the
    pre-PR gate and autopilot, the CI and nightly workflows, scheduled
-   upkeep, multi-repository workspaces, campaigns, SAST and the code graph)
-   may be used only with a valid licence issued by BugB through
+   upkeep, multi-repository workspaces, campaigns, pentests, SAST, the code
+   graph, decision records for each module, tickets, attribution and
+   trends, the code BOM, and the pull request and CI pages) may be used
+   only with a valid licence issued by BugB through
    https://account.bugb.io, and only within the plan, seats and term that
    licence states, including a trial.
 

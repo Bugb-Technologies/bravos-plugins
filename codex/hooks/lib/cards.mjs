@@ -3,7 +3,7 @@ import { cardLines, cardText } from './hook-card.mjs';
 import { realNearest, spawn, spawnSync } from './proc.mjs';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readProving } from './proving.mjs';
 import { skillName } from './integrations.mjs';
 
@@ -186,6 +186,12 @@ export function notifierApp(env = process.env) {
   }
 }
 
+// @comment -- "The Bravos logo a desktop alert carries on Windows and Linux: bravos-icon.png beside this file, shipped in the package and copied with the hooks. Its path when it is there, else null, so an alert without it is still sent."
+export function alertIcon() {
+  const icon = fileURLToPath(new URL('./bravos-icon.png', import.meta.url));
+  return existsSync(icon) ? icon : null;
+}
+
 // Started and left: the notifier quits by itself once the notification is posted, and the hook never waits for it.
 function startDetached(cmd, args, env = process.env) {
   const child = spawn(cmd, args, { detached: true, stdio: 'ignore', env, windowsHide: true });
@@ -193,12 +199,12 @@ function startDetached(cmd, args, env = process.env) {
   child.unref();
 }
 
-// @comment -- "Windows has no notify-send: an alert is a toast shown through Windows PowerShell's own WinRT API, under PowerShell's registered app id. The script is fixed; the title and text reach it only as environment variables (BRAVOS_ALERT_TITLE, BRAVOS_ALERT_BODY), XML-escaped inside it, so no annotation text is ever parsed as PowerShell or as toast markup. src/setup.ts and hooks/lib/cards.mjs hold the same script (tests/cards.test.ts holds them equal)."
-export const WINDOWS_TOAST = `$ErrorActionPreference = 'Stop'; [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; $t = [System.Security.SecurityElement]::Escape($env:BRAVOS_ALERT_TITLE); $b = [System.Security.SecurityElement]::Escape($env:BRAVOS_ALERT_BODY); $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>"); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))`;
+// @comment -- "Windows has no notify-send: an alert is a toast through Windows PowerShell's own WinRT API. With the Bravos icon beside the script it registers the app id BugbTechnologies.Bravos for this user (its per-user AppUserModelId registry key: display name Bravos, the icon), shows the toast under it with the logo in the toast, and falls back to PowerShell's own app id when that cannot be written or shown. The script is fixed; the title, text and icon path reach it only as environment variables (BRAVOS_ALERT_TITLE, BRAVOS_ALERT_BODY, BRAVOS_ALERT_ICON), XML-escaped inside it, so no annotation text is ever parsed as PowerShell or as toast markup. src/setup.ts and hooks/lib/cards.mjs hold the same script (tests/cards.test.ts holds them equal)."
+export const WINDOWS_TOAST = `$ErrorActionPreference = 'Stop'; [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; $t = [System.Security.SecurityElement]::Escape($env:BRAVOS_ALERT_TITLE); $b = [System.Security.SecurityElement]::Escape($env:BRAVOS_ALERT_BODY); $ps = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; $app = $ps; $img = ''; $i = $env:BRAVOS_ALERT_ICON; if ($i -and (Test-Path -LiteralPath $i -PathType Leaf)) { $img = "<image placement='appLogoOverride' src='" + [System.Security.SecurityElement]::Escape(([Uri]$i).AbsoluteUri) + "'/>"; try { $k = 'HKCU:\\Software\\Classes\\AppUserModelId\\BugbTechnologies.Bravos'; if (-not (Test-Path -LiteralPath $k)) { [void](New-Item -Path $k -Force) }; [void](New-ItemProperty -LiteralPath $k -Name DisplayName -Value 'Bravos' -PropertyType String -Force); [void](New-ItemProperty -LiteralPath $k -Name IconUri -Value $i -PropertyType String -Force); $app = 'BugbTechnologies.Bravos' } catch { $app = $ps } }; $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml("<toast><visual><binding template='ToastGeneric'>$img<text>$t</text><text>$b</text></binding></visual></toast>"); try { [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x)) } catch { if ($app -eq $ps) { throw }; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($ps).Show([Windows.UI.Notifications.ToastNotification]::new($x)) }`;
 
-// @comment -- "An opt-in desktop notification (bravos prefs set notify on). macOS: the Bravos notifier app when bravos setup staged it, so the notification shows as Bravos with its icon, and a click opens the repository's dashboard when one is built; otherwise osascript (shown as Script Editor). Linux: notify-send. Windows: a toast through Windows PowerShell (WINDOWS_TOAST). The text is always passed as arguments (on Windows as environment variables) to a fixed program or script, never spliced into one, and nothing is waited on. Returns which way it went (notifier, osascript, notify-send, powershell) or null; deps are for tests."
-// @mitigates #threat-cards against #notification-script-injection using #argv-only -- "notify() passes the title and text as arguments to the Bravos notifier, osascript's fixed script or notify-send after --, and on Windows as environment variables WINDOWS_TOAST XML-escapes, so annotation text is never parsed as AppleScript, PowerShell or options"
-export function notify(card, repo, { platform = process.platform, env = process.env, root = null, start = startDetached, run = spawnSync } = {}) {
+// @comment -- "An opt-in desktop notification (bravos prefs set notify on). macOS: the Bravos notifier app when bravos setup staged it, so the notification shows as Bravos with its icon, and a click opens the repository's dashboard when one is built; otherwise osascript (shown as Script Editor). Linux: notify-send as Bravos with the Bravos icon. Windows: a toast through Windows PowerShell (WINDOWS_TOAST), shown as Bravos with its icon. The text is always passed as arguments (on Windows as environment variables) to a fixed program or script, never spliced into one, and nothing is waited on. Returns which way it went (notifier, osascript, notify-send, powershell) or null; deps are for tests."
+// @mitigates #threat-cards against #notification-script-injection using #argv-only -- "notify() passes the title and text as arguments to the Bravos notifier, osascript's fixed script or notify-send after --, and on Windows as environment variables WINDOWS_TOAST XML-escapes; the icon is a fixed file of the package, so annotation text is never parsed as AppleScript, PowerShell or options"
+export function notify(card, repo, { platform = process.platform, env = process.env, root = null, start = startDetached, run = spawnSync, icon = alertIcon() } = {}) {
   const title = `${card.severity === 'critical' ? 'Critical' : 'High'} threat found · ${clean(repo, 40)}`;
   const text = `${clean(card.file, 80)}${card.line ? `:${card.line}` : ''} · ${clean(card.description, 140) || clean(card.threat, 60)}. Not confirmed yet.`;
   try {
@@ -214,11 +220,11 @@ export function notify(card, repo, { platform = process.platform, env = process.
       return 'osascript';
     }
     if (platform === 'linux') {
-      run('notify-send', ['--', title, text], { timeout: 3000, stdio: 'ignore' });
+      run('notify-send', ['-a', 'Bravos', ...(icon ? ['-i', icon] : []), '--', title, text], { timeout: 3000, stdio: 'ignore' });
       return 'notify-send';
     }
     if (platform === 'win32') {
-      start('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_TOAST], { ...env, BRAVOS_ALERT_TITLE: title, BRAVOS_ALERT_BODY: text });
+      start('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_TOAST], { ...env, BRAVOS_ALERT_TITLE: title, BRAVOS_ALERT_BODY: text, BRAVOS_ALERT_ICON: icon ?? '' });
       return 'powershell';
     }
   } catch {

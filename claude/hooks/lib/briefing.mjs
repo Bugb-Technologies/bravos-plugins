@@ -16,6 +16,7 @@ import { commitsLine, commonDirFrom, readHandoff, readPrefs } from './prefs.mjs'
 import { cliVersion, newer, readUpdate, updateLine } from './update-check.mjs';
 import { cxgPathLine, findTool } from './tool-path.mjs';
 import { folderStateDir } from './plain-files.mjs';
+import { definitionsWording, wordingLine } from './wording.mjs';
 import { readProving } from './proving.mjs';
 import { ASK_FIRST, backgroundState, NOTICE, noticeGiven } from './background.mjs';
 import { changesSince, pictureOf, readSessionMemory, sinceLine } from './session-memory.mjs';
@@ -466,6 +467,9 @@ export function buildBriefing(inputs) {
   if (designedLine) tail.push(designedLine);
   const ledger = ledgerLine(i.records?.ledger, i.prefs);
   if (ledger) tail.push(ledger);
+  // Most threats have no plain title and sentence yet: one offer to make the model readable, never a rewrite (hooks/lib/wording.mjs).
+  const wording = wordingLine(i.wording, i.prefs);
+  if (wording) tail.push(wording);
   // The person's standing answer about commits, when they gave one (hooks/lib/prefs.mjs).
   const commits = commitsLine(i.prefs);
   if (commits) tail.push(commits);
@@ -804,6 +808,8 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
     inFlight,
     intent: readIntent(root),
     records: readRecordsBrief(root),
+    // How many threat definitions carry a plain title and sentence, read from .guardlink/definitions.* without GuardLink.
+    wording: definitionsWording(root),
     byDesign: readByDesign(root, guardlink),
     drafts: readDraftsBrief(root),
     // The background drafting pass is off for this run (BRAVOS_AUTO_DRAFT=off) or in CI.
@@ -914,7 +920,7 @@ const INTRO_HEAD = 'bravos makes this agent a guardlink power user: it keeps the
 const INTRO_TEAM = 'the code, proves exposures on targets you own, and gates pull requests.';
 const INTRO_FREE = 'the code, proves exposures on targets you own, and rechecks them after a fix.';
 // What the Team plan adds, short enough for one banner line.
-const TEAM_ADDS = 'autopilot, PR gate, SAST, code graph';
+const TEAM_ADDS = 'autopilot, PR gate, SAST, code graph, tickets, trends';
 
 export const fit = (s, w) => (s.length <= w ? s : s.slice(0, Math.max(0, w - 1)) + '…');
 
@@ -1170,6 +1176,13 @@ function wrap(text, width) {
   return rows;
 }
 
+// The list of what Team adds is longer than an 80-column row: it breaks before the command, which is then never split.
+function wrapWarning(text, width) {
+  const cut = text.lastIndexOf(' · ');
+  if (!text.includes(TEAM_ADDS) || cells(clean(text)) <= width) return wrap(text, width);
+  return [...wrap(text.slice(0, cut), width), ...wrap(`  → ${text.slice(cut + 3)}`, width)];
+}
+
 // @comment -- "Renders the human's session briefing from collected facts. The supplied symbol and repo facts share the header; on wide terminals the real setup checklist sits beside confirmed findings. The findings side says how many claims are untested, refuted or due a retest (from the hypothesis ledger) and offers to prove the top 3; the setup side shows each capability's state (the app record SDR-0, graph, hooks, CI, SAST, proving, target), the next step and, when wide, the one after it, breaking a long step before its arrow so a command is never split. Known-free plans get free commands; missing CI counts and stale checkouts are identified before showing findings. Commands follow the harness syntax and untrusted repo text is cleaned before applying terminal colours."
 export function buildBanner(inputs, opts = {}) {
   const i = inputs ?? {};
@@ -1200,7 +1213,7 @@ export function buildBanner(inputs, opts = {}) {
     lines.push(...wrap('guardlink not found on PATH — run bravos doctor', width));
     return render();
   }
-  for (const warning of bannerWarnings(i, plan)) lines.push(...wrap(warning, width));
+  for (const warning of bannerWarnings(i, plan)) lines.push(...wrapWarning(warning, width));
   const rule = '─'.repeat(width);
   const leftWidth = wide ? Math.floor(width * 0.54) : width;
   const rightWidth = wide ? width - leftWidth - 5 : width;
@@ -1353,7 +1366,7 @@ export function buildCompactBanner(inputs, opts = {}) {
     lines.push(...wrap('guardlink not found on PATH — run bravos doctor', width));
     return render();
   }
-  for (const warning of bannerWarnings(i, plan)) lines.push(...wrap(warning, width));
+  for (const warning of bannerWarnings(i, plan)) lines.push(...wrapWarning(warning, width));
 
   // THREATS panel.
   const threats = [];

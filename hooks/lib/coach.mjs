@@ -164,7 +164,10 @@ export function coachTurn({ record, prompt, dashboard = null, modelChangedAt = 0
     opened = true;
   } else if (asksForHunt(prompt)) {
     // A hunt every time it is asked: each is a request, and the skill rebuilds the dashboard itself.
-    lines.push(`Bravos: this is a threat hunt. Follow ${k('bravos-threat-hunt')}: ask the code graph for the attack surface and run SAST first (where available), record each finding in the threat model with ${k('bravos-annotate')}, then rebuild the dashboard and report from what was recorded. Do not answer from reading the code alone.`);
+    const start = f.licensed === false
+      ? 'start from the entry points you can read in the code (SAST and the code graph need the Team plan, which this machine does not have now, so skip both)'
+      : 'ask the code graph for the attack surface and run SAST first (where available)';
+    lines.push(`Bravos: this is a threat hunt. Follow ${k('bravos-threat-hunt')}: ${start}, record each finding in the threat model with ${k('bravos-annotate')}, then rebuild the dashboard and report from what was recorded. Do not answer from reading the code alone.`);
     topics.push('hunt');
     opened = true;
   } else if (asksAboutIssues(prompt)) {
