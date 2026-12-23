@@ -6,6 +6,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readProving } from './proving.mjs';
 import { skillName } from './integrations.mjs';
+import { claimTitle } from './wording.mjs';
 
 export const CARDS_SCHEMA = 'bravos.cards/v1';
 const SEVERITY = { critical: 'critical', p0: 'critical', high: 'high', p1: 'high' };
@@ -126,19 +127,21 @@ export function writeSeen(commonDir, seen) {
 // Only printable text from an annotation reaches the terminal or the agent.
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
-// @comment -- "One card for the developer, in the look every Bravos hook shares (hooks/lib/hook-card.mjs; in colour where Claude Code's terminal draws it, the severity in Alert Red when critical): severity, the description, the claim and where it is, the state, and one next step (bravos-prove when a test target is recorded, else bravos-env first). Annotation text is cleaned of control and invisible characters first."
+// @comment -- "One card for the developer, in the look every Bravos hook shares (hooks/lib/hook-card.mjs; in colour where Claude Code's terminal draws it, the severity in Alert Red when critical): severity, the title for that place when the claim has one, the description, the claim and where it is, the state, and one next step (bravos-prove when a test target is recorded, else bravos-env first). Annotation text is cleaned of control and invisible characters first."
 // @exposes #threat-cards to #terminal-escape-injection [low] cwe:CWE-150 -- "renderCard() and agentLine() draw the description, threat and asset ids that newExposures() read from a file's @exposes line, text anyone who can edit the repository controls, into the developer's terminal and the agent's context"
 // @mitigates #threat-cards against #terminal-escape-injection using #printable-text-only -- "clean() removes control, bidirectional and invisible characters and caps the length before any annotation text is drawn"
 export function renderCard(x, { target = false, harness = 'claude', color = false } = {}) {
   const k = (n) => skillName(harness, n);
   const sev = x.severity === 'critical' ? 'CRITICAL' : 'HIGH';
   const where = `${clean(x.file, 120)}${x.line ? `:${x.line}` : ''}`;
+  // The title for this place first, then the technical text; a claim without one shows its description as before.
+  const { title, text } = claimTitle(x.description);
   return cardText(cardLines({
     name: 'Bravos threat card',
     what: `${sev}, not confirmed yet`,
     alert: sev === 'CRITICAL',
     why: [`This edit recorded a new ${sev.toLowerCase()}-severity threat, and no test has confirmed or ruled it out yet.`],
-    text: [clean(x.description, 400) || `${clean(x.threat, 60)} on ${clean(x.asset, 60)}`],
+    text: [...(title ? [clean(title, 400)] : []), clean(text, 400) || `${clean(x.threat, 60)} on ${clean(x.asset, 60)}`],
     facts: [
       ['Threat:', `${clean(x.threat, 60)} on ${clean(x.asset, 60)}${x.cwe ? ` · cwe:${x.cwe}` : ''}`],
       ['Where:', where],
@@ -206,7 +209,7 @@ export const WINDOWS_TOAST = `$ErrorActionPreference = 'Stop'; [void][Windows.UI
 // @mitigates #threat-cards against #notification-script-injection using #argv-only -- "notify() passes the title and text as arguments to the Bravos notifier, osascript's fixed script or notify-send after --, and on Windows as environment variables WINDOWS_TOAST XML-escapes; the icon is a fixed file of the package, so annotation text is never parsed as AppleScript, PowerShell or options"
 export function notify(card, repo, { platform = process.platform, env = process.env, root = null, start = startDetached, run = spawnSync, icon = alertIcon() } = {}) {
   const title = `${card.severity === 'critical' ? 'Critical' : 'High'} threat found · ${clean(repo, 40)}`;
-  const text = `${clean(card.file, 80)}${card.line ? `:${card.line}` : ''} · ${clean(card.description, 140) || clean(card.threat, 60)}. Not confirmed yet.`;
+  const text = `${clean(card.file, 80)}${card.line ? `:${card.line}` : ''} · ${clean(claimTitle(card.description).title ?? card.description, 140) || clean(card.threat, 60)}. Not confirmed yet.`;
   try {
     if (platform === 'darwin') {
       const app = notifierApp(env);

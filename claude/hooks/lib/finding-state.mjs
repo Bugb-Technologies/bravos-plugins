@@ -63,11 +63,16 @@ export function readClaims(root, env = process.env) {
 }
 
 // @comment -- "The source @confirmed annotations GuardLink parses (guardlink parse, to stdout; nothing is written), each with its threat, asset, severity, place and description: the Pentests tab joins a test to the claim whose @confirmed names its @id. Null when GuardLink cannot answer."
-export function readConfirmed(root, env = process.env) {
+export function readConfirmed(root, env = process.env, doc = readParsed(root, env)) {
+  return Array.isArray(doc?.confirmed) ? doc.confirmed.map((c) => ({ threat: c?.threat ?? null, asset: c?.asset ?? null, severity: typeof c?.severity === "string" ? c.severity : null, description: typeof c?.description === 'string' ? cut(c.description, CUT.text) : '', location: { file: c?.location?.file ?? null, line: c?.location?.line ?? null } })) : null;
+}
+
+// @comment -- "The threat model as guardlink parse prints it, or null when GuardLink gives no answer: the dashboard reads the source @confirmed lines and the exposure titles from one run of it."
+export function readParsed(root, env = process.env) {
   const r = spawnSync('guardlink', ['parse', '.', '--no-pretty'], { cwd: root, env, encoding: 'utf8', timeout: 120000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
   try {
     const doc = posixModelPaths(JSON.parse(r.stdout));
-    return Array.isArray(doc?.confirmed) ? doc.confirmed.map((c) => ({ threat: c?.threat ?? null, asset: c?.asset ?? null, severity: typeof c?.severity === "string" ? c.severity : null, description: typeof c?.description === 'string' ? cut(c.description, CUT.text) : '', location: { file: c?.location?.file ?? null, line: c?.location?.line ?? null } })) : null;
+    return doc && typeof doc === 'object' ? doc : null;
   } catch {
     return null;
   }

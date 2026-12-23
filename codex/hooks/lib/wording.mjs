@@ -1,4 +1,4 @@
-// @comment -- "The plain-wording contract for a @threat definition, in one place for the CLI (bravos wording, records annotate, records check) and the session briefing. The name is the title a person reads: what could go wrong, about 8 words, sentence case. The description is one plain sentence of 25 words or fewer, then ' Technical: ', then the technical text with every code reference kept; a threat for a security decision record's rule opens 'SDR-n Rk: ' first, which is how tools join it to its rule. A threat without the plain part stays valid everywhere. Pure functions and one read of the definitions files; nothing here writes."
+// @comment -- "The plain-wording contract for a @threat definition, in one place for the CLI (bravos wording, records annotate, records check) and the session briefing. The name is the title a person reads: what could go wrong, about 8 words, sentence case. The description is one plain sentence of 25 words or fewer, then ' Technical: ', then the technical text with every code reference kept; a threat for a security decision record's rule opens 'SDR-n Rk: ' first, which is how tools join it to its rule. A threat without the plain part stays valid everywhere. An @exposes may open its description the same way, with a title for its one place (claimTitle, exposureTitles). Pure functions and one read of the definitions files; nothing here writes."
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -71,6 +71,69 @@ export function wordingProblems(threat) {
   if (!holes.includes('title') && title.length > TITLE_WORDS) out.push(`the title has ${title.length} words: aim for about 8, ${TITLE_WORDS} at most`);
   if (title.length >= 4 && title.slice(1).every((w) => /^[A-Z]/.test(w))) out.push('the title is in Title Case: write it in sentence case');
   return out;
+}
+
+/**
+ * An exposure's description in its parts: the title for its one place (the plain sentence before ' Technical: ', without a
+ * closing full stop) or null, and the technical text (the whole description when it has no title).
+ */
+export function claimTitle(description) {
+  const parts = splitWording(description);
+  if (!parts.hasPlain || !parts.technical) return { title: null, text: String(description ?? '') };
+  return { title: parts.plain.replace(/(?<!\.)\.$/, ''), text: parts.opening ? `${parts.opening} ${parts.technical}` : parts.technical };
+}
+
+/** What an exposure's title breaks of the contract. An exposure with no title breaks nothing: it stays valid, and its threat names the class. */
+export function claimTitleProblems(description) {
+  const parts = splitWording(description);
+  if (parts.plain === null) return [];
+  const out = [];
+  if (parts.plain === '') out.push('there is no title before " Technical: "');
+  else if (!parts.hasPlain) out.push('the title is still the placeholder: write what someone could do here and what it leads to');
+  if (!parts.technical) out.push('there is no technical text after " Technical: "');
+  const title = words(parts.plain);
+  if (parts.hasPlain && title.length > SENTENCE_WORDS) out.push(`the title has ${title.length} words: aim for about 15, ${SENTENCE_WORDS} at most`);
+  if (title.length >= 4 && title.slice(1).every((w) => /^[A-Z]/.test(w))) out.push('the title is in Title Case: write it in sentence case');
+  return out;
+}
+
+// A threat's name is a title only when it says what could go wrong: SQL_Injection is a class, and the reference already shows it (GuardLink's own rule, SPEC 2.13).
+const plainName = (name) => /\bcould\b/i.test(name) && !name.includes('_') && !/[a-z][A-Z]/.test(name) && !/\b[A-Z]{2,}[a-z]?\b/.test(name) && !isPlaceholderTitle(name);
+const bareRef = (v) => String(v ?? '').trim().replace(/^#/, '').toLowerCase();
+
+// @comment -- "The titles the dashboard shows for a claim, from GuardLink's parsed model, by the rule GuardLink's own dashboard uses: the title of the @exposes at that place, else the one title every titled exposure of the same asset and threat in that file agrees on (a @confirmed, which has a place of its own, borrows it this way; an untitled exposure never does), else the threat's name when it is itself a plain title, else null. A place is the claim's file and line, or the .gal sidecar's own. The class, severity and references are never replaced: the page shows them beside the title."
+export function exposureTitles(model) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const at = (file, line) => (file ? `${String(file).replace(/^\.\//, '')}:${line ?? ''}` : null);
+  // An asset or a threat may be written by its id or its name: each spelling counts as the one definition.
+  const alias = (rows, spellings) => new Map(list(rows).filter((r) => r?.id).flatMap((r) => spellings(r).filter(Boolean).map((n) => [bareRef(n), bareRef(r.id)])));
+  const assets = alias(model?.assets, (a) => [a.id, Array.isArray(a.path) ? a.path.join('.') : a.path]);
+  const threats = alias(model?.threats, (t) => [t.id, t.canonical_name, t.name]);
+  const pairOf = (c) => `${assets.get(bareRef(c?.asset)) ?? bareRef(c?.asset)}|${threats.get(bareRef(c?.threat)) ?? bareRef(c?.threat)}`;
+  const places = new Set();
+  const byPlace = new Map();
+  const byFile = new Map();
+  const add = (map, key, title) => map.set(key, (map.get(key) ?? new Set()).add(title));
+  for (const e of list(model?.exposures)) {
+    const { title } = claimTitle(e?.description);
+    const l = e?.location ?? {};
+    for (const [file, line] of [[l.file, l.line], [l.origin_file, l.origin_line]]) {
+      if (!file) continue;
+      places.add(`${pairOf(e)}|${at(file, line)}`);
+      if (!title) continue;
+      add(byPlace, `${pairOf(e)}|${at(file, line)}`, title);
+      add(byFile, `${pairOf(e)}|${at(file, null)}`, title);
+    }
+  }
+  const names = new Map();
+  for (const t of list(model?.threats)) for (const n of [t?.id, t?.canonical_name, t?.name]) if (n && plainName(String(t.name ?? ''))) names.set(bareRef(n), String(t.name));
+  const only = (set) => (set?.size === 1 ? [...set][0] : null);
+  return (claim) => {
+    const here = `${pairOf(claim)}|${at(claim?.file, claim?.line)}`;
+    // An untitled exposure never takes another place's title: that would say something false about this one.
+    const own = places.has(here) ? only(byPlace.get(here)) : only(byFile.get(`${pairOf(claim)}|${at(claim?.file, null)}`));
+    return own ?? names.get(bareRef(claim?.threat)) ?? null;
+  };
 }
 
 // @comment -- "For the session briefing, without running GuardLink: the @threat lines of the .guardlink/definitions.* files, counted, and how many carry a written plain sentence. Reads only those files; null when there is no .guardlink folder or no threat in it."
