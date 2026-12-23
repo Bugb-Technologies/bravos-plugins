@@ -257,3 +257,29 @@ export function realNearest(p, win = WIN) {
   }
   return p;
 }
+
+let reading = 0;
+const waiting = [];
+
+/**
+ * Starts a Bravos or GuardLink read, at most BRAVOS_READS_AT_ONCE of them at a time when the caller sets it, else at
+ * once. Each is a Node that parses the whole model, so the eight one summary needs can take gigabytes on a small
+ * computer; the desktop app, which reads several repositories and can wait, sets it. `start` returns a promise that
+ * never rejects.
+ */
+// @comment -- "A queue in this process only: BRAVOS_READS_AT_ONCE is a whole number of 1 or more from the environment, anything else means no limit. Git and other programs never wait."
+export function inTurn(cmd, env, start) {
+  const most = Number(env?.BRAVOS_READS_AT_ONCE);
+  if (!Number.isInteger(most) || most < 1 || (cmd !== 'guardlink' && cmd !== 'bravos')) return start();
+  const run = async () => {
+    reading++;
+    try {
+      return await start();
+    } finally {
+      reading--;
+      waiting.shift()?.();
+    }
+  };
+  if (reading < most) return run();
+  return new Promise((resolve) => waiting.push(() => resolve(run())));
+}

@@ -1,6 +1,6 @@
 // @comment -- "Pure text builder for the session-start briefing, collect() which gathers its read-only guardlink, git and gh facts concurrently under a shared deadline (and renews a signed-in machine's device licence when it is due, through refresh.mjs — the one write it makes, to $BRAVOS_HOME only), and the runJson/runJsonAsync spawn wrappers; dependency-free so it can be copied verbatim into target repos."
 import { prePrOptedIn } from './agent-io.mjs';
-import { pathOf, spawn, spawnSync, whichCommand, WIN } from './proc.mjs';
+import { inTurn, pathOf, spawn, spawnSync, whichCommand, WIN } from './proc.mjs';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -564,7 +564,11 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * grandchildren that may still hold the pipe open.
  */
 // @comment -- "Async read-only spawn core for collect(): argv array, bounded output, per-command kill timer; never rejects."
-function capture(cmd, args, { cwd, timeoutMs = 10000, env = process.env } = {}) {
+function capture(cmd, args, o = {}) {
+  return inTurn(cmd, o.env ?? process.env, () => captureNow(cmd, args, o));
+}
+
+function captureNow(cmd, args, { cwd, timeoutMs = 10000, env = process.env } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (r) => {

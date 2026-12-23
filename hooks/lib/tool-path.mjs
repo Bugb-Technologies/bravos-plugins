@@ -70,8 +70,8 @@ export function pathFix(dir, env, win = WIN) {
   return `echo 'export PATH="${shown}:$PATH"' >> ${shell === 'bash' ? '~/.bash_profile' : shell === 'zsh' ? '~/.zshenv' : '~/.profile'}`;
 }
 
-// @comment -- "The PATH fix on Windows: one PowerShell line that adds the folder to the user's own Path (not the machine's, and not setx, which cuts a long Path at 1024 characters), for every new terminal."
-export const windowsPathFix = (dir) => `powershell -NoProfile -Command "[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';${dir.replace(/'/g, "''")}', 'User')"`;
+// @comment -- "The PATH fix on Windows: one PowerShell line that adds the folder to the user's own Path (not the machine's, and not setx, which cuts a long Path at 1024 characters), for every new terminal. The Path is read and written as it is stored, so an entry such as %JAVA_HOME%\bin keeps following its variable; clearing a variable that does not exist is what tells running programs the Path changed. No dollar sign, so it pastes into PowerShell and Command Prompt alike."
+export const windowsPathFix = (dir) => `powershell -NoProfile -Command "[Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\\Environment', 'Path', [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') + ';${dir.replace(/'/g, "''")}', 'ExpandString'); [Environment]::SetEnvironmentVariable('BRAVOS_PATH_CHANGED', '', 'User')"`;
 
 // @comment -- "The briefing's bravos-cxg line when a bravos-cxg is installed but it is not Bravos's own (on PATH, or in cargo's folder): Bravos does not run the person's own bravos-cxg, so the agent is told to run bravos setup, which installs Bravos's copy under ~/.bravos/tools and leaves theirs alone. Null when Bravos's own bravos-cxg is there, or no bravos-cxg is installed at all (the upkeep line covers that)."
 export function cxgPathLine(found, env) {
