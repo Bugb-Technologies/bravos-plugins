@@ -1,6 +1,6 @@
 // @comment -- "Reads bravos-sast's runs under .bravos/sast/<run>/ (bravos-cli analyze's bravos.analyze-report/v1 JSON plus bravos's meta.json): the newest run's counts, reach and staleness for the briefing, and its reachable findings grouped as candidates (joined to a GuardLink claim, not yet in the threat model, dependencies, secrets) for annotate, templatize, prove and recheck. Read-only; a missing or malformed report reads as null, never as zero findings. Dependency-free so it can be copied into target repos."
 import { findingRef, readModel, sarifCwes, triageFinding } from './sast-link.mjs';
-import { pathOf, spawnSync } from './proc.mjs';
+import { pathOf, spawnSync, whichCommand, WIN } from './proc.mjs';
 import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { intendedFor } from './intended.mjs';
@@ -230,7 +230,8 @@ export function pythonBravos(env = process.env) {
 }
 
 function onPath(name, env) {
-  for (const dir of (env?.PATH ?? '').split(delimiter)) {
+  if (WIN) return whichCommand(name, env);
+  for (const dir of pathOf(env).split(delimiter)) {
     if (!dir) continue;
     try {
       accessSync(join(dir, name), constants.X_OK);
