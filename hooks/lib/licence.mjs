@@ -41,18 +41,27 @@ export const _setTrustedKeysForTests = (keys) => {
   trusted = keys ? Object.freeze({ ...keys }) : TRUSTED_KEYS;
 };
 
-/** What this product gates on a Team (or higher) licence; everything else is free. */
-export const PAID_FEATURES = ['pre-pr', 'ci', 'schedule', 'workspace', 'campaign', 'sast', 'codegraph', 'records'];
+/**
+ * What this product gates on a Team (or higher) licence; everything else is free. This is the one list: the command
+ * line, the hooks, the skills' plan check, the desktop app, the docs and both pricing pages say what is here.
+ * `sbom` and `github` have no command: the desktop app reads them from bravos licence --json.
+ */
+export const PAID_FEATURES = ['pre-pr', 'ci', 'schedule', 'workspace', 'campaign', 'sast', 'codegraph', 'records', 'sbom', 'insights', 'github'];
 export const PAID_FEATURE_LABELS = {
   'pre-pr': 'the pre-PR gate',
   ci: 'CI and nightly workflows',
   schedule: 'scheduled upkeep',
   workspace: 'multi-repository workspaces',
-  campaign: 'campaigns',
+  campaign: 'campaigns and pentests',
   sast: 'SAST',
   codegraph: 'the code graph',
   records: 'security decision records',
+  sbom: 'the code BOM',
+  insights: 'tickets, attribution and trends',
+  github: 'pull request and CI pages',
 };
+/** The paid list in a few words, for a plan line people read every session; bravos licence prints all of it. */
+const PAID_SHORT = 'SAST, the code graph, decision records, tickets, trends and more';
 
 // ---------------------------------------------------------------------------------------------
 // Strict JSON: RFC 8259 and nothing more, so every verifier reads one value from one document.
@@ -431,14 +440,13 @@ const date = (s) => new Date(s * 1000).toISOString().slice(0, 10);
 
 // @comment -- "The one-line plan statement the briefing, doctor, next and watch all print, so a person always knows which tier they are on and what would change it."
 export function planLine(v, now = Math.floor(Date.now() / 1000)) {
-  const locked = PAID_FEATURES.map((f) => PAID_FEATURE_LABELS[f]).join(', ');
   const activate = `bravos account activate starts a 30-day Team trial, no card`;
-  if (v.state === 'absent') return `Plan: Free (researcher) — ${locked} are on Team · ${activate}`;
+  if (v.state === 'absent') return `Plan: Free (researcher) — ${PAID_SHORT} are on Team · ${activate}`;
   if (v.state === 'unreadable') return `Plan: Free (researcher) — the licence at ${v.source} could not be read · ${activate}`;
   if (v.state === 'invalid') return `Plan: Free (researcher) — the licence at ${v.source} is not accepted (${v.reason}): ${v.message} · ${ACCOUNT_LICENCES}`;
   const tierName = v.tier.charAt(0).toUpperCase() + v.tier.slice(1);
-  if (v.state === 'expired') return `Plan: ${tierName}, expired ${date(v.expiresAt)} — ${locked} are locked until it is renewed · ${ACCOUNT_LICENCES}`;
-  if (!PAID_TIERS.includes(v.tier)) return `Plan: Free (researcher, signed in) — ${locked} are on Team · ${ACCOUNT_UPGRADE}`;
+  if (v.state === 'expired') return `Plan: ${tierName}, expired ${date(v.expiresAt)} — ${PAID_SHORT} are locked until it is renewed · ${ACCOUNT_LICENCES}`;
+  if (!PAID_TIERS.includes(v.tier)) return `Plan: Free (researcher, signed in) — ${PAID_SHORT} are on Team · ${ACCOUNT_UPGRADE}`;
   if (v.trial) return `Plan: Team (trial, ${days(v.trial.endsAt - now)} days left) — everything is unlocked until ${date(v.trial.endsAt)} · ${ACCOUNT_UPGRADE} to keep it`;
   if (v.state === 'grace') return `Plan: ${tierName} · ${v.seats} seat${v.seats === 1 ? '' : 's'} · expired ${date(v.expiresAt)}, in grace until ${date(v.graceUntil)} — renew at ${ACCOUNT_LICENCES}`;
   return `Plan: ${tierName} · ${v.seats} seat${v.seats === 1 ? '' : 's'} · renews ${date(v.expiresAt)}`;
@@ -457,10 +465,10 @@ export function planLabel(v, now = Math.floor(Date.now() / 1000)) {
   return { label: 'Free', licensed: false };
 }
 
-// @comment -- "What a gate says when a paid feature is asked for without the licence for it: what the feature does, that it is on the Team plan, and the two ways to get it. Never silent, never a stack trace."
-export function refusal(v, feature, what) {
+// @comment -- "What a gate says when a paid feature is asked for without the licence for it: what the feature does, that it is on the Team plan, and the two ways to get it. `verb` is 'need' when what is refused is plural. Never silent, never a stack trace."
+export function refusal(v, feature, what, verb = 'needs') {
   const label = PAID_FEATURE_LABELS[feature] ?? feature;
   const lead = what ? `${what} ` : `${label.charAt(0).toUpperCase() + label.slice(1)} `;
-  const tail = v.state === 'expired' ? `your ${v.tier} licence expired ${date(v.expiresAt)}; renew at ${ACCOUNT_LICENCES}` : v.state === 'invalid' || v.state === 'unreadable' ? `the licence at ${v.source} is not accepted (${v.reason}); ${ACCOUNT_LICENCES}` : `it is on the Team plan: bravos account activate starts a 30-day trial (no card), or ${ACCOUNT_UPGRADE}`;
-  return `${lead}needs a licence — ${tail}`;
+  const tail = v.state === 'expired' ? `your ${v.tier} licence expired ${date(v.expiresAt)}; renew at ${ACCOUNT_LICENCES}` : v.state === 'invalid' || v.state === 'unreadable' ? `the licence at ${v.source} is not accepted (${v.reason}); ${ACCOUNT_LICENCES}` : `${verb === 'need' ? 'they are' : 'it is'} on the Team plan: bravos account activate starts a 30-day trial (no card), or ${ACCOUNT_UPGRADE}`;
+  return `${lead}${verb} a licence — ${tail}`;
 }

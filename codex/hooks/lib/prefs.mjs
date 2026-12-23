@@ -23,7 +23,9 @@ export const DRAFTS_CHOICES = ['background', 'off'];
 export const BACKGROUND_CHOICES = ['on', 'off'];
 /** banner: which startup picture: auto picks a scene from the repository's state and the hour (the default); night, deep, lighthouse or weather pins one; plain is the 64-column grid only; off shows none (the agent still gets the briefing). */
 export const BANNER_CHOICES = ['auto', 'night', 'deep', 'lighthouse', 'weather', 'plain', 'off'];
-export const PREF_CHOICES = { commits: COMMIT_CHOICES, annotate: ANNOTATE_CHOICES, coach: COACH_CHOICES, cards: CARDS_CHOICES, notify: NOTIFY_CHOICES, nudge: NUDGE_CHOICES, drafts: DRAFTS_CHOICES, background: BACKGROUND_CHOICES, banner: BANNER_CHOICES };
+/** wording: on lets the briefing say, while most threats have no plain title and sentence, that the agent can offer to make the threat model readable (the default); off says nothing. */
+export const WORDING_CHOICES = ['on', 'off'];
+export const PREF_CHOICES = { commits: COMMIT_CHOICES, annotate: ANNOTATE_CHOICES, coach: COACH_CHOICES, cards: CARDS_CHOICES, notify: NOTIFY_CHOICES, nudge: NUDGE_CHOICES, drafts: DRAFTS_CHOICES, background: BACKGROUND_CHOICES, banner: BANNER_CHOICES, wording: WORDING_CHOICES };
 
 // One line of visible text: a name goes into the briefing, so control and invisible characters never do.
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -59,7 +61,7 @@ export function readPrefs(commonDir) {
 
 // @comment -- "The same reading for one answers file: a clone's (readPrefs) or this machine's (globalPrefsFile)."
 export function readPrefsFile(file) {
-  const none = { commits: null, annotate: null, coach: null, cards: null, notify: null, nudge: null, drafts: null, background: null, banner: null };
+  const none = { commits: null, annotate: null, coach: null, cards: null, notify: null, nudge: null, drafts: null, background: null, banner: null, wording: null };
   if (!file) return none;
   let doc;
   try {
@@ -75,7 +77,7 @@ export function readPrefsFile(file) {
     if (!by || by.startsWith('<') || typeof c.at !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(c.at)) return null;
     return { value: c.value, by, at: c.at };
   };
-  return { commits: one('commits'), annotate: one('annotate'), coach: one('coach'), cards: one('cards'), notify: one('notify'), nudge: one('nudge'), drafts: one('drafts'), background: one('background'), banner: one('banner') };
+  return { commits: one('commits'), annotate: one('annotate'), coach: one('coach'), cards: one('cards'), notify: one('notify'), nudge: one('nudge'), drafts: one('drafts'), background: one('background'), banner: one('banner'), wording: one('wording') };
 }
 
 // @comment -- "Records the commits answer a named person gave (writePref does the work)."
