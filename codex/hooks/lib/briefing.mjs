@@ -1,6 +1,6 @@
 // @comment -- "Pure text builder for the session-start briefing, collect() which gathers its read-only guardlink, git and gh facts concurrently under a shared deadline (and renews a signed-in machine's device licence when it is due, through refresh.mjs — the one write it makes, to $BRAVOS_HOME only), and the runJson/runJsonAsync spawn wrappers; dependency-free so it can be copied verbatim into target repos."
 import { prePrOptedIn } from './agent-io.mjs';
-import { pathOf, spawn, spawnSync } from './proc.mjs';
+import { pathOf, spawn, spawnSync, whichCommand, WIN } from './proc.mjs';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -613,7 +613,9 @@ export async function runJsonAsync(cmd, args, { cwd, timeoutMs = 10000, env = pr
   }
 }
 
-function whichOnPath(name, env) {
+/** Whether a command is on PATH. On Windows guardlink and bravos are .cmd launchers, so the name is tried the way cmd.exe does. */
+export function whichOnPath(name, env, win = WIN) {
+  if (win) return whichCommand(name, env, { win }) !== null;
   for (const dir of pathOf(env).split(delimiter)) {
     if (!dir) continue;
     try {

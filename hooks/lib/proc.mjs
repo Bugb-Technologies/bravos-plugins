@@ -140,25 +140,33 @@ export function commandFor(cmd, args = [], options = {}, { win = WIN } = {}) {
   return { cmd: comspec(env, win), args: ['/d', '/s', '/c', `"${line}"`], options: { ...options, windowsVerbatimArguments: true } };
 }
 
+// @comment -- "The options with windowsHide set on Windows, so a console program started by a Bravos process that has no console of its own (the desktop app's jobs, the detached graph build and update check) does not open a window on the person's desktop. Left alone when the caller said either way, when the child is detached (it gets no console, and hiding would also hide a browser it opens), when it shares this process's own output, and when this process is in a terminal, where the child uses that terminal and still has to receive its Ctrl+C."
+export function withHiddenWindow(options, win = WIN, terminal = !!(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY)) {
+  const o = options ?? {};
+  if (!win || terminal || o.windowsHide !== undefined || o.detached) return options;
+  if (o.stdio === 'inherit' || (Array.isArray(o.stdio) && o.stdio.includes('inherit'))) return options;
+  return { ...options, windowsHide: true };
+}
+
 // child_process's own calling forms: (cmd, options) with no argument list is accepted too.
 const split = (args, options) => (Array.isArray(args) ? [args, options ?? {}] : [[], args ?? {}]);
 
 export function spawnSync(cmd, args, options) {
   const [a, o] = split(args, options);
   const c = commandFor(cmd, a, o);
-  return cp.spawnSync(c.cmd, c.args, c.options);
+  return cp.spawnSync(c.cmd, c.args, withHiddenWindow(c.options));
 }
 
 export function spawn(cmd, args, options) {
   const [a, o] = split(args, options);
   const c = commandFor(cmd, a, o);
-  return cp.spawn(c.cmd, c.args, c.options);
+  return cp.spawn(c.cmd, c.args, withHiddenWindow(c.options));
 }
 
 export function execFileSync(cmd, args, options) {
   const [a, o] = split(args, options);
   const c = commandFor(cmd, a, o);
-  return cp.execFileSync(c.cmd, c.args, c.options);
+  return cp.execFileSync(c.cmd, c.args, withHiddenWindow(c.options));
 }
 
 export function execFile(cmd, args, options, callback) {
@@ -166,7 +174,7 @@ export function execFile(cmd, args, options, callback) {
   if (typeof options === 'function') return Array.isArray(args) ? execFile(cmd, args, {}, options) : execFile(cmd, [], args ?? {}, options);
   const [a, o] = split(args, options);
   const c = commandFor(cmd, a, o);
-  return cp.execFile(c.cmd, c.args, c.options, callback);
+  return cp.execFile(c.cmd, c.args, withHiddenWindow(c.options), callback);
 }
 
 // @comment -- "Git for Windows's bash: CLAUDE_CODE_GIT_BASH_PATH, else bin\\bash.exe in the install that holds git.exe on PATH, else Git for Windows's own install folder (Program Files or the user's Programs). Never the bash.exe in System32, which is WSL's and runs in another machine. Null off Windows and where none is found."
