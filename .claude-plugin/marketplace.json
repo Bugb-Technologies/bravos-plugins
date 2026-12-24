@@ -10,7 +10,7 @@
       "name": "bravos",
       "source": "./claude",
       "description": "Bravos makes your coding agent work the threat model (guardlink), authorized pentests (bravos-cxg), the code graph and SAST, with the evidence kept in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
-      "version": "1.39.0",
+      "version": "1.40.0",
       "category": "security",
       "homepage": "https://docs.bugb.io/bravos/"
     }
