@@ -2,6 +2,7 @@
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
+import { inCi, readRecord } from './ci-record.mjs';
 
 export const PRODUCT = 'bugb';
 export const ALGORITHM = 'EdDSA';
@@ -389,8 +390,8 @@ const readText = (file) => {
 
 export const bravosHome = (env = process.env) => env.BRAVOS_HOME || (env.HOME ? join(env.HOME, '.bravos') : null);
 
-// @comment -- "Finds the licence: $BRAVOS_LICENCE or $BRAVOS_LICENSE first (a path when it contains a separator or starts with ~, else the token itself), then licence.jwt, license.jwt or bravos-license.jwt under $BRAVOS_HOME, ~/.bravos and the pre-rename ~/.bugb. The environment wins because it is the narrower statement. Returns {token, source, reason}: reason 'unreadable' when the variable names a file that cannot be read, 'absent' when nothing is found."
-export function find(env = process.env) {
+// @comment -- "Finds the licence: $BRAVOS_LICENCE or $BRAVOS_LICENSE first (a path when it contains a separator or starts with ~, else the token itself), then licence.jwt, license.jwt or bravos-license.jwt under $BRAVOS_HOME, ~/.bravos and the pre-rename ~/.bugb. The environment wins because it is the narrower statement. Returns {token, source, reason}: reason 'unreadable' when the variable names a file that cannot be read, 'absent' when nothing is found. In CI a CI licence from the environment also carries `ci`, what the job's exchange decided (ciView)."
+export function find(env = process.env, now = Math.floor(Date.now() / 1000), keys = trustedKeys()) {
   for (const name of [LICENCE_ENV, LICENCE_ENV_ALT]) {
     const raw = (env[name] || '').trim();
     if (!raw) continue;
@@ -398,9 +399,9 @@ export function find(env = process.env) {
       const file = raw.startsWith('~') && env.HOME ? join(env.HOME, raw.slice(1)) : raw;
       const t = readText(file);
       if (t === null) return { token: null, source: `$${name} -> ${file}`, reason: 'unreadable' };
-      return { token: t, source: `$${name} -> ${file}`, reason: null };
+      return ciView(env, { token: t, source: `$${name} -> ${file}`, reason: null }, now, keys);
     }
-    return { token: raw, source: `$${name}`, reason: null };
+    return ciView(env, { token: raw, source: `$${name}`, reason: null }, now, keys);
   }
   const homes = [env.BRAVOS_HOME, env.HOME && join(env.HOME, '.bravos'), env.HOME && join(env.HOME, '.bugb')].filter(Boolean);
   for (const home of homes) {
@@ -412,15 +413,81 @@ export function find(env = process.env) {
   return { token: null, source: `$${LICENCE_ENV} and ${join(bravosHome(env) || '~/.bravos', LICENCE_FILES[0])}`, reason: 'absent' };
 }
 
+// ---------------------------------------------------------------------------------------------
+// CI licences: the job's exchange (./ci-exchange.mjs) and what it decided (./ci-record.mjs)
+// ---------------------------------------------------------------------------------------------
+
+// @comment -- "The CI-licence claims of a token whose signature verifies under `keys` (in any term state, because the exchange accepts a copy past its own end): cid names the CI licence on the account, and cjti marks a copy the exchange returned. Null for anything else, so a machine's licence, an owner's file or a server's licence is never treated as a CI licence. Claims are read only after the signature has verified."
+export function ciClaims(token, now = Math.floor(Date.now() / 1000), keys = trustedKeys()) {
+  if (typeof token !== 'string') return null;
+  const v = verifyAt(token, now, keys);
+  if (v.state === 'invalid') return null;
+  try {
+    const claims = jsonObject(b64url(token.split('.')[1], 'claims'), 'claims');
+    if (typeof claims.cid !== 'string' || !claims.cid) return null;
+    return { cid: claims.cid, cjti: typeof claims.cjti === 'string' && claims.cjti ? claims.cjti : null, verified: v };
+  } catch {
+    return null;
+  }
+}
+
+// @comment -- "The sentence the person sees for each answer the exchange can give, as the account portal's exchange contract lists them: what happened and what to do, and nothing about tokens, terms or the portal's checks. `upgrade` is the pricing link the portal sent with a 402 (already checked to be on the portal's origin), else the pricing page. A try_later or an unreachable portal never says 'ended'."
+export function ciSentence(code, upgrade = ACCOUNT_UPGRADE) {
+  switch (code) {
+    case 'invalid_token':
+      return 'BRAVOS_LICENCE is not a Bravos licence. Copy it again from your licence page.';
+    case 'not_ci_licence':
+      return 'BRAVOS_LICENCE is not a CI licence. Create one for this repository on your licence page.';
+    case 'ci_licence_revoked':
+      return "This repository's CI licence was revoked. Create a new one on your licence page.";
+    case 'ci_licence_replaced':
+      return 'A newer copy of this CI licence was made. Save the new copy in the repository secret.';
+    case 'ci_licence_idle':
+      return 'This CI licence has not been used for a long time. Get a fresh copy on your licence page.';
+    case 'account_unavailable':
+      return 'Your Bravos account is not available. Contact support.';
+    case 'plan_ended':
+      return `Your Bravos plan has ended. Choose a plan to keep using Bravos in CI: ${upgrade}`;
+    case 'trial_ended':
+      return `Your Bravos trial has ended. Choose a plan to keep using Bravos in CI: ${upgrade}`;
+    case 'rate_limited':
+      return 'Bravos is busy. Trying again shortly.';
+    case 'using_pasted':
+      return 'We could not check your licence just now. Using the licence you have.';
+    default:
+      return 'We could not check your licence just now. Try again later.';
+  }
+}
+
+// @comment -- "In CI, a CI licence from the environment (cid, no cjti) answers with what this job's exchange decided, read from the sealed record. renewed: the one-day copy, used in its place once it verifies. refused: no licence, so licensed steps skip with the sentence, and the pasted copy is not used. unavailable: the pasted copy, as before. pending: no exchange has run in this job yet (or BRAVOS_NO_FETCH is set), so the pasted copy, as before. A copy the exchange returned (cjti) is used as it is and says so. Outside CI, and for any other licence, find() answers exactly as it always has."
+function ciView(env, found, now, keys) {
+  if (!inCi(env)) return found;
+  const c = ciClaims(found.token, now, keys);
+  if (!c) return found;
+  if (c.cjti) return { ...found, ci: { kind: 'renewed' } };
+  const rec = readRecord(env, found.token, now);
+  if (rec?.kind === 'renewed') {
+    const fresh = ciClaims(rec.token, now, keys);
+    if (fresh?.cjti && isLicensed(fresh.verified)) return { token: rec.token, source: `${found.source} (renewed for this job)`, reason: null, ci: { kind: 'renewed' } };
+    return { ...found, ci: { kind: 'pending' } };
+  }
+  if (rec?.kind === 'refused') return { token: null, source: found.source, reason: 'ci_refused', ci: { kind: 'refused', code: rec.code, note: ciSentence(rec.code, rec.upgrade) } };
+  if (rec?.kind === 'unavailable') return { ...found, ci: { kind: 'unavailable' } };
+  return { ...found, ci: { kind: 'pending' } };
+}
+
 // @comment -- "The licence status this session runs under: find + verify at now, plus what is unlocked. `absent` and `unreadable` are states of their own, so a briefing can say 'no licence' rather than 'invalid'."
 export function status(env = process.env, now = Math.floor(Date.now() / 1000), keys = trustedKeys()) {
-  const found = find(env);
+  const found = find(env, now, keys);
+  const ci = found.ci ? { ci: found.ci } : {};
+  // A CI licence the job's exchange refused is no licence: the sentence says why and what to do.
+  if (found.reason === 'ci_refused') return { ...invalid(found.ci.code ?? 'ci_refused', found.ci.note), source: found.source, licensed: false, unlocked: [], locked: [...PAID_FEATURES], ...ci };
   if (!found.token) {
     return { ...invalid(found.reason, found.reason === 'unreadable' ? `${found.source} could not be read` : `no licence at ${found.source}`), state: found.reason, source: found.source, licensed: false, unlocked: [], locked: [...PAID_FEATURES] };
   }
   const v = verifyAt(found.token, now, keys);
   const licensed = isLicensed(v);
-  return { ...v, source: found.source, licensed, unlocked: licensed ? [...PAID_FEATURES] : [], locked: licensed ? [] : [...PAID_FEATURES] };
+  return { ...v, source: found.source, licensed, unlocked: licensed ? [...PAID_FEATURES] : [], locked: licensed ? [] : [...PAID_FEATURES], ...ci };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -443,6 +510,7 @@ export function planLine(v, now = Math.floor(Date.now() / 1000)) {
   const activate = `bravos account activate starts a 30-day Team trial, no card`;
   if (v.state === 'absent') return `Plan: Free (researcher) — ${PAID_SHORT} are on Team · ${activate}`;
   if (v.state === 'unreadable') return `Plan: Free (researcher) — the licence at ${v.source} could not be read · ${activate}`;
+  if (v.ci?.kind === 'refused') return `Plan: Free (researcher) in this job — ${v.ci.note}`;
   if (v.state === 'invalid') return `Plan: Free (researcher) — the licence at ${v.source} is not accepted (${v.reason}): ${v.message} · ${ACCOUNT_LICENCES}`;
   const tierName = v.tier.charAt(0).toUpperCase() + v.tier.slice(1);
   if (v.state === 'expired') return `Plan: ${tierName}, expired ${date(v.expiresAt)} — ${PAID_SHORT} are locked until it is renewed · ${ACCOUNT_LICENCES}`;
@@ -469,6 +537,8 @@ export function planLabel(v, now = Math.floor(Date.now() / 1000)) {
 export function refusal(v, feature, what, verb = 'needs') {
   const label = PAID_FEATURE_LABELS[feature] ?? feature;
   const lead = what ? `${what} ` : `${label.charAt(0).toUpperCase() + label.slice(1)} `;
+  if (v.ci?.kind === 'refused') return `${lead}${verb} a licence — ${v.ci.note}`;
+  if (v.ci?.kind === 'unavailable' && !v.licensed) return `${lead}${verb} a licence — ${ciSentence('try_later')}`;
   const tail = v.state === 'expired' ? `your ${v.tier} licence expired ${date(v.expiresAt)}; renew at ${ACCOUNT_LICENCES}` : v.state === 'invalid' || v.state === 'unreadable' ? `the licence at ${v.source} is not accepted (${v.reason}); ${ACCOUNT_LICENCES}` : `${verb === 'need' ? 'they are' : 'it is'} on the Team plan: bravos account activate starts a 30-day trial (no card), or ${ACCOUNT_UPGRADE}`;
   return `${lead}${verb} a licence — ${tail}`;
 }
