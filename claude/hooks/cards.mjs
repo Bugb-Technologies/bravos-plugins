@@ -10,6 +10,8 @@ import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, isShellTool, norm
 import { changedFiles, readWatch, snapshot, writeFastPath, writeWatch } from './lib/shell-writes.mjs';
 import { audience } from './lib/audience.mjs';
 import { logWatchEvent } from './lib/snapshot.mjs';
+import { notePresence } from './lib/presence.mjs';
+import { jobPrompt, takeJob } from './lib/inbox.mjs';
 import { decisionPromptLine, newDecisionChanges } from './lib/decision-changes.mjs';
 import { readLedger } from './lib/ledger.mjs';
 import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleHandover, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
@@ -72,8 +74,8 @@ async function main() {
   const asked = harnessArg(process.argv);
   let n = { harness: asked, viaCursor: false };
   let commonDir = null;
+  let job = null;
   try {
-    if (process.env.BRAVOS_THREAT_CARDS === 'off') throw new Error('off');
     // A machine without Bravos gets only the session-start invitation: no threat cards.
     if (audience(process.env).kind === 'none') throw new Error('off');
     n = normalize(asked, await readPayload(), process.env);
@@ -83,8 +85,14 @@ async function main() {
     if (!root) throw new Error('not a Bravos folder');
     commonDir = stateDir(root);
     if (deferToRepo(root)) throw new Error('repo copy');
+    // The session is working, on this tool and file (hooks/lib/presence.mjs); Antigravity's PreInvocation is a model call.
+    notePresence(root, process.argv.includes('--deliver') ? { harness: n.harness, sessionId: n.sessionId, event: 'prompt' } : { harness: n.harness, sessionId: n.sessionId, event: 'tool', tool: n.toolName, toolInput: n.toolInput });
+    // A job the desktop app queued for this session reaches the model after this tool call (hooks/lib/inbox.mjs).
+    job = takeJob(root, n.sessionId, { via: process.argv.includes('--deliver') ? 'model call' : 'tool call' });
+    if (process.env.BRAVOS_THREAT_CARDS === 'off') throw new Error('off');
     // Antigravity's PreInvocation: hand over what its after-edit hooks queued for this session, and nothing else.
     if (process.argv.includes('--deliver')) {
+      if (job && n.harness === 'agy') queueNote(commonDir, n.sessionId, jobPrompt(job));
       process.stdout.write(JSON.stringify(n.harness === 'agy' ? deliverNotes(commonDir, n.sessionId) : {}) + '\n');
       process.exit(0);
     }
@@ -184,6 +192,13 @@ async function main() {
     if (!(e instanceof Error && e.message === 'cards off')) out = {};
   }
   // @comment -- "The answer in the agent's own shape (hooks/lib/agent-io.mjs). Antigravity's after-edit hook cannot reach the model, so its note waits for the next model call (PreInvocation, bravos hook cards --harness agy --deliver)."
+  if (job && commonDir && process.argv.includes('--deliver')) {
+    // Cards are off, so the early answer above did not run: deliver the job on its own.
+    if (n.harness === 'agy') queueNote(commonDir, n.sessionId, jobPrompt(job));
+    process.stdout.write(JSON.stringify(n.harness === 'agy' ? deliverNotes(commonDir, n.sessionId) : {}) + '\n');
+    process.exit(0);
+  }
+  if (job) out = { ...out, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [out.hookSpecificOutput?.additionalContext, jobPrompt(job)].filter(Boolean).join('\n\n') } };
   const said = { systemMessage: out.systemMessage ?? '', additionalContext: out.hookSpecificOutput?.additionalContext ?? '' };
   if (n.harness === 'agy' && (said.systemMessage || said.additionalContext)) queueNote(commonDir, n.sessionId, [said.additionalContext, said.systemMessage ? `Show the person this, as it is:\n${said.systemMessage}` : ''].filter(Boolean).join('\n'));
   out = n.harness === 'claude' || n.harness === 'codex' ? out : cardsAnswer(n.harness, said);

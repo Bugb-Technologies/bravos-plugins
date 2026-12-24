@@ -34,6 +34,7 @@ description: "Keep findings from going stale after code changes: list the claims
 ## Done when
 
 - Every stale claim in the change was re-read and either re-locked, corrected, or reported.
+- Every annotation the fix made untrue was corrected in the same change: a `@mitigates` for the control the fix added, a claim moved with the code it describes, and a replay's result line left as the replay wrote it. `guardlink validate .` exits 0 and `guardlink lint . --since <base>` reports 0 errors.
 - Every confirmed threat on a changed path was replayed, or you said why it was not.
 - `guardlink diff <base> --fail-on-new --markdown` exits 0, or each new exposure it lists is reported as open.
 - You named the three states for each claim you touched and what was not tested.

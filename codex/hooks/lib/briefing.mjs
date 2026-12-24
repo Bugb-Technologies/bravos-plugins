@@ -710,7 +710,7 @@ export function upkeepLine(u) {
   return parts.length ? `Upkeep: ${parts.join('; ')}.` : null;
 }
 
-export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, harness = null } = {}) {
+export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, harness = null, glTimeoutMs = null } = {}) {
   const deadline = Date.now() + deadlineMs;
   const budget = () => Math.min(10000, Math.max(0, deadline - Date.now()));
   // Everything started now shares one budget; only the git diff, which waits for the base ref, gets less.
@@ -756,7 +756,7 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
 
   const hasGuardlink = whichOnPath('guardlink', env);
   const run = (label, args) =>
-    hasGuardlink ? runJsonAsync('guardlink', args, { cwd: root, env, timeoutMs: first }).then((r) => ({ label, r })) : null;
+    hasGuardlink ? runJsonAsync('guardlink', args, { cwd: root, env, timeoutMs: glTimeoutMs ?? first }).then((r) => ({ label, r })) : null;
   const glRuns = [
     run('ci', ['ci', '-f', 'json']),
     run('hypothesis next', ['hypothesis', 'next', '--json', '-n', String(nextCount)]),

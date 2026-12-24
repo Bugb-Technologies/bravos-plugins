@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { autopilotRegistered, buildBanner, buildBriefing, sceneBanner, collect, continuousLine, firstReplyStatus, inviteBriefing, inviteCard, readVersion, sessionHookRegistered, statusCard } from './lib/briefing.mjs';
 import { audience, inviteAllowed } from './lib/audience.mjs';
 import { displayMode } from './lib/display.mjs';
-import { sessionAnswer } from './lib/agent-io.mjs';
+import { HARNESSES, normalize, sessionAnswer } from './lib/agent-io.mjs';
+import { notePresence } from './lib/presence.mjs';
 import { resolveTheme } from './lib/palette.mjs';
 import { startGraphBuild } from './lib/graph-autobuild.mjs';
 import { takeSnapshot } from './lib/snapshot.mjs';
@@ -114,6 +115,8 @@ async function main() {
     // A copy of this hook that is not the project's own (the Claude Code or Codex plugin's) stays quiet where the
     // project registers its own: that one speaks, so the banner and the briefing never arrive twice.
     if (!ownCopy(root) && existsSync(join(root, '.bravos', 'hooks', 'session-start.mjs')) && sessionHookRegistered(root, harness)) process.exit(0);
+    // The session is here: bravos agents and the desktop app list it (hooks/lib/presence.mjs). Never changes the answer.
+    notePresence(root, { harness, sessionId: HARNESSES.includes(harness) ? normalize(harness, payload, env).sessionId : payload.session_id, event: 'start' });
     const mode = displayMode(harness, env);
     // @comment -- "A machine without Bravos (a teammate who cloned a repository that uses it) gets the invitation and nothing else: no briefing, no snapshot, no graph build, no coach record, no update check. It is shown once per fresh session, on screen where this surface draws a hook's message and otherwise in the agent's first reply; the team can switch it off and the person can snooze it."
     if (audience(env).kind === 'none') {
