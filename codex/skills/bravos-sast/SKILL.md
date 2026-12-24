@@ -40,7 +40,7 @@ description: "Run licensed static analysis (bravos-cli) over the repo after the 
 
 - Either SAST ran and its exit code and every finding's join and reachability were reported, or you said exactly why it could not run.
 - New findings since the base are listed, and `bravos-cli diff` exited 0 or each new one is reported as open.
-- Unjoined reachable findings were handed to bravos-annotate.
+- Each reachable finding with no claim, and each secret the analyzer reported live, is now a claim in the threat model (an `@exposes` with its `@audit`, written through bravos-annotate) or reported with the reason it is not, and `guardlink validate .` exits 0. The dashboard reads only the annotations, so a finding left out of them is not on it.
 
 ## What it leaves for the next skill
 
