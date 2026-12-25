@@ -1,4 +1,4 @@
-// @comment -- "SessionStart hook entry (--global: the user-level copy, silent where the repo has its own bravos hook or no .guardlink/; --briefing prints only the briefing text, for a skill that runs it by hand): reads the hook payload from stdin (bounded wait, bad input ignored; source, and Antigravity's workspacePaths), awaits collect() (read-only guardlink, git and gh facts under a shared 20 s deadline) and, where autopilot is registered, the session-start snapshot of the working tree (.bravos/watch/turn-base), and prints one JSON envelope: the briefing as additionalContext for the model, plus on a fresh start a banner as systemMessage for the human (brand-coloured; for Codex, which draws it inline with the first prompt, the Bravos card uncoloured; for Gemini, uncoloured). With --harness agy it prints Antigravity's injectSteps instead; with --harness cursor, Cursor's { additional_context }, whose briefing asks the agent to open its first reply with the Bravos card, since Cursor shows a hook's output to nobody but the model. Always exits 0 so a session never fails to start."
+// @comment -- "SessionStart hook entry (--global: the user-level copy, silent where the repo has its own bravos hook or no .guardlink/; --briefing prints only the briefing text, for a skill that runs it by hand): reads the hook payload from stdin (bounded wait, bad input ignored; source, and Antigravity's workspacePaths), awaits collect() (read-only guardlink, git and gh facts under a shared 20 s deadline) and, where autopilot is registered, the session-start snapshot of the working tree (.bravos/watch/turn-base), and prints one JSON envelope: the briefing as additionalContext for the model, plus on a fresh start a banner as systemMessage for the human (brand-coloured; for Codex, which draws it inline with the first prompt, the Bravos card uncoloured; for Gemini, uncoloured). With --harness agy it prints Antigravity's injectSteps instead; with --harness cursor, Cursor's { additional_context }, whose briefing asks the agent to open its first reply with the Bravos card, since Cursor shows a hook's output to nobody but the model; with --harness grok the card for the person, since Grok Build hands its model nothing at session start (the agent runs --briefing itself, as AGENTS.md says). Always exits 0 so a session never fails to start."
 import { writeSessionMemory } from './lib/session-memory.mjs';
 import { closeSync, existsSync, openSync, realpathSync } from 'node:fs';
 import { WriteStream } from 'node:tty';
@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { autopilotRegistered, buildBanner, buildBriefing, sceneBanner, collect, continuousLine, firstReplyStatus, inviteBriefing, inviteCard, readVersion, sessionHookRegistered, statusCard } from './lib/briefing.mjs';
 import { audience, inviteAllowed } from './lib/audience.mjs';
 import { displayMode } from './lib/display.mjs';
-import { HARNESSES, normalize, sessionAnswer } from './lib/agent-io.mjs';
-import { notePresence } from './lib/presence.mjs';
+import { HARNESSES, hookRunner, normalize, sessionAnswer, shellRunner, shellSession } from './lib/agent-io.mjs';
+import { takeBriefing } from './lib/briefed.mjs';
+import { findRepoRoot, notePresence, sessionSeen } from './lib/presence.mjs';
 import { resolveTheme } from './lib/palette.mjs';
 import { startGraphBuild } from './lib/graph-autobuild.mjs';
 import { takeSnapshot } from './lib/snapshot.mjs';
@@ -21,6 +22,9 @@ import { preferBravosTools } from './lib/bravos-tools.mjs';
 preferBravosTools();
 
 const STDIN_WAIT_MS = 1000;
+// Registered on beforeSubmitPrompt (--prompt), the hook holds the person's first message while it runs, so it waits less than a session start does.
+const ON_PROMPT = process.argv.includes('--prompt');
+const PROMPT_DEADLINE_MS = 12000;
 
 /** The hook payload as an object ({} for no, empty or bad input). */
 async function readPayload() {
@@ -39,10 +43,21 @@ async function readPayload() {
   }
 }
 
-function harnessArg(argv, env) {
+/** The agent a copy of this hook was registered for (--harness; Claude Code's carries none). */
+function registeredFor(argv) {
   const i = argv.indexOf('--harness');
-  const v = i === -1 ? null : argv[i + 1];
-  if (v === 'claude' || v === 'codex' || v === 'omp' || v === 'agy' || v === 'cursor' || v === 'gemini') return v;
+  return i === -1 ? null : argv[i + 1];
+}
+
+// Grok Build names a new session new and a reopened one load, where the other agents say startup and resume.
+const SOURCES = { new: 'startup', load: 'resume' };
+
+function harnessArg(argv, env) {
+  const v = registeredFor(argv);
+  // An agent that says it started this hook, or that it is the shell the briefing was run in, is the one to speak to, whatever agent the copy was registered for.
+  const runner = argv.includes('--briefing') ? shellRunner(env) : hookRunner(env);
+  if (runner) return runner;
+  if (v === 'claude' || v === 'codex' || v === 'omp' || v === 'agy' || v === 'cursor' || v === 'gemini' || v === 'grok') return v;
   return env.CLAUDE_PROJECT_DIR ? 'claude' : 'other';
 }
 
@@ -82,15 +97,17 @@ async function main() {
   const harness = harnessArg(process.argv, env);
   if (process.argv.includes('--briefing')) {
     // Plain text for an agent whose harness ran no hook (an instruction file or a skill runs it): no JSON to parse,
-    // no banner to read past. Nothing drew the card for the person, so the agent is asked to show it.
+    // no banner to read past. Nothing drew the card for the person, so the agent is asked to show it, unless a session-start hook already did
+    // (Grok Build shows the hook's card and gives the briefing to nobody, so its agent runs this too).
     let t;
     try {
       const root = env.CLAUDE_PROJECT_DIR || process.cwd();
+      const shown = sessionSeen(root, shellSession(env));
       if (audience(env).kind === 'none') {
-        t = inviteAllowed(root, gitCommonDir(root, env), env) ? inviteBriefing(inviteCard(root)) : 'Bravos: this repository uses Bravos, but this machine does not have it installed; no security briefing runs here.';
+        t = inviteAllowed(root, gitCommonDir(root, env), env) ? inviteBriefing(inviteCard(root), { shownOnScreen: shown }) : 'Bravos: this repository uses Bravos, but this machine does not have it installed; no security briefing runs here.';
       } else {
         const inputs = await collect(root, env, { harness });
-        const card = firstReplyStatus(inputs, { harness, env, version: readVersion(dirname(fileURLToPath(import.meta.url))) });
+        const card = shown ? null : firstReplyStatus(inputs, { harness, env, version: readVersion(dirname(fileURLToPath(import.meta.url))) });
         t = buildBriefing(inputs) + (card ? '\n' + card : '');
       }
     } catch (e) {
@@ -101,9 +118,11 @@ async function main() {
   }
   const out = {};
   let text;
+  // Cursor's sessionStart may finish after the first message has already brought the briefing: then it has nothing to add.
+  let alreadyGiven = () => false;
   try {
     const payload = await readPayload();
-    const source = typeof payload.source === 'string' ? payload.source : null;
+    const source = typeof payload.source === 'string' ? (Object.hasOwn(SOURCES, payload.source) ? SOURCES[payload.source] : payload.source) : null;
     // Antigravity sends the workspace in the payload; Claude Code sets CLAUDE_PROJECT_DIR; others run in the repo.
     const ws = Array.isArray(payload.workspacePaths) && typeof payload.workspacePaths[0] === 'string' ? payload.workspacePaths[0] : null;
     const root = env.CLAUDE_PROJECT_DIR || ws || (typeof payload.cwd === 'string' ? payload.cwd : null) || process.cwd();
@@ -115,13 +134,21 @@ async function main() {
     // A copy of this hook that is not the project's own (the Claude Code or Codex plugin's) stays quiet where the
     // project registers its own: that one speaks, so the banner and the briefing never arrive twice.
     if (!ownCopy(root) && existsSync(join(root, '.bravos', 'hooks', 'session-start.mjs')) && sessionHookRegistered(root, harness)) process.exit(0);
+    // Grok Build also runs the hooks registered for Claude Code: where it has its own, that one speaks.
+    if (hookRunner(env) === harness && registeredFor(process.argv) !== harness && sessionHookRegistered(root, harness)) process.exit(0);
+    const sessionId = HARNESSES.includes(harness) ? normalize(harness, payload, env).sessionId : payload.session_id;
+    // @comment -- "--prompt: registered on beforeSubmitPrompt, which runs before every message. It speaks only on a session's first, and only when sessionStart has not. Taken before the briefing is gathered, so a slow one is never given twice; a session it cannot name gets nothing here, since it could not tell the first message from the next."
+    const at = findRepoRoot(root) ?? root;
+    if (ON_PROMPT && takeBriefing(at, sessionId) !== 'taken') emit(harness, {}, '');
+    if (!ON_PROMPT && harness === 'cursor') alreadyGiven = () => takeBriefing(at, sessionId) === 'given';
     // The session is here: bravos agents and the desktop app list it (hooks/lib/presence.mjs). Never changes the answer.
-    notePresence(root, { harness, sessionId: HARNESSES.includes(harness) ? normalize(harness, payload, env).sessionId : payload.session_id, event: 'start' });
+    notePresence(root, { harness, sessionId, event: ON_PROMPT ? 'prompt' : 'start' });
     const mode = displayMode(harness, env);
     // @comment -- "A machine without Bravos (a teammate who cloned a repository that uses it) gets the invitation and nothing else: no briefing, no snapshot, no graph build, no coach record, no update check. It is shown once per fresh session, on screen where this surface draws a hook's message and otherwise in the agent's first reply; the team can switch it off and the person can snooze it."
     if (audience(env).kind === 'none') {
       const fresh = source === null || source === 'startup';
       if (!fresh || !inviteAllowed(root, gitCommonDir(root, env), env)) emit(harness, {}, '');
+      if (alreadyGiven()) emit(harness, {}, '');
       const card = inviteCard(root);
       const onScreen = mode === 'banner' || mode === 'hook-card';
       emit(harness, onScreen ? { systemMessage: mode === 'banner' ? '\n' + card : card } : {}, inviteBriefing(card, { shownOnScreen: onScreen }));
@@ -129,7 +156,7 @@ async function main() {
     // Where autopilot is on, record what the working tree held at the start, beside the briefing, so its
     // end-of-turn check judges only this session's changes (no autopilot, nothing written).
     const snap = autopilotRegistered(root) ? takeSnapshot(root, payload.session_id, { env }) : null;
-    const [inputs] = await Promise.all([collect(root, env, { harness }), snap]);
+    const [inputs] = await Promise.all([collect(root, env, { harness, deadlineMs: ON_PROMPT ? PROMPT_DEADLINE_MS : 20000 }), snap]);
     // @comment -- "No code graph for this commit: start one quiet background build (hooks/lib/graph-autobuild.mjs) and let the briefing say it is under way. Only this repository's own copy of the hook does it, so a user-level or plugin hook never indexes a repository that did not install Bravos."
     if (!process.argv.includes('--global') && ownCopy(root)) {
       inputs.graphBuild = startGraphBuild({ root, env, codegraph: inputs.codegraph, licensed: inputs.licence?.licensed === true, sha: inputs.sha, installed: true });
@@ -164,20 +191,21 @@ async function main() {
       else if (env.BRAVOS_BANNER_STYLE === 'classic') out.systemMessage = '\n' + buildBanner(inputs, { harness, version, color, theme, columns: terminalColumns(env) });
       else if (scene) out.systemMessage = '\n' + scene.text;
     }
+    if (alreadyGiven()) emit(harness, {}, '');
   } catch (e) {
     text = `bravos briefing failed: ${e instanceof Error ? e.message : String(e)}`;
   }
   emit(harness, out, text);
 }
 
-// @comment -- "Prints the session-start answer in the shape each agent reads (its adapter's sessionAnswer: Cursor's { additional_context }, Antigravity's injectSteps, otherwise { systemMessage?, hookSpecificOutput.additionalContext }) and exits 0. An empty text with nothing to show prints an empty object, so the agent gets nothing."
+// @comment -- "Prints the session-start answer in the shape each agent reads (its adapter's sessionAnswer: Cursor's { additional_context }, Antigravity's injectSteps, otherwise { systemMessage?, hookSpecificOutput.additionalContext }) and exits 0. An empty text with nothing to show prints an empty object, so the agent gets nothing. On beforeSubmitPrompt every answer also says continue, so the message is never held back."
 function emit(harness, out, text) {
   if (!text && !out.systemMessage) {
-    process.stdout.write('{}\n');
+    process.stdout.write(ON_PROMPT ? '{"continue":true}\n' : '{}\n');
     process.exit(0);
   }
   // The shape is the agent's adapter's (hooks/integrations/<agent>/adapter.mjs sessionAnswer); an agent with none gets Claude Code's.
-  process.stdout.write(JSON.stringify(sessionAnswer(harness, out, text)) + '\n');
+  process.stdout.write(JSON.stringify({ ...(ON_PROMPT ? { continue: true } : {}), ...sessionAnswer(harness, out, text) }) + '\n');
   process.exit(0);
 }
 

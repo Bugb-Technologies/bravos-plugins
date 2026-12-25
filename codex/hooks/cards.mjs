@@ -1,4 +1,4 @@
-// @comment -- "bravos threat cards PostToolUse hook entry (Claude Code and Codex; Cursor postToolUse on Write; Antigravity PostToolUse, delivered at its next PreInvocation with --deliver; opencode and omp through their plugins): after an edit, shows the developer a card for each new critical or high exposure no test has confirmed or refuted (hooks/lib/cards.mjs), gives the agent one line to raise it, logs it for bravos watch and, when the person turned it on, sends a desktop notification. Silent when BRAVOS_THREAT_CARDS=off, when the person switched cards off (bravos prefs set cards off), or when it is the plugin's copy in a repository that registers its own; the no-record nudge has its own switch (bravos prefs set nudge off). Always exits 0; a failure shows nothing."
+// @comment -- "bravos threat cards PostToolUse hook entry (Claude Code and Codex; Cursor postToolUse on Write; Grok Build in the terminal PostToolUse; Antigravity PostToolUse, delivered at its next PreInvocation with --deliver; opencode and omp through their plugins): after an edit, shows the developer a card for each new critical or high exposure no test has confirmed or refuted (hooks/lib/cards.mjs), gives the agent one line to raise it, logs it for bravos watch and, when the person turned it on, sends a desktop notification. Silent when BRAVOS_THREAT_CARDS=off, when the person switched cards off (bravos prefs set cards off), or when it is the plugin's copy in a repository that registers its own; the no-record nudge has its own switch (bravos prefs set nudge off). Always exits 0; a failure shows nothing."
 import { colourTerminal } from './lib/hook-card.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -6,7 +6,7 @@ import { spawnSync } from './lib/proc.mjs';
 import { fileURLToPath } from 'node:url';
 import { agentLine, decideCards, notify, readSeen, renderCard, targetRecorded, writeSeen } from './lib/cards.mjs';
 import { readPrefs, stateDir } from './lib/prefs.mjs';
-import { cardsAnswer, cursorRunsOwn, deliverNotes, harnessArg, isShellTool, normalize, queueNote, shellCommandOf } from './lib/agent-io.mjs';
+import { cardsAnswer, deliverNotes, harnessArg, isShellTool, normalize, queueNote, runnerHasOwn, shellCommandOf } from './lib/agent-io.mjs';
 import { changedFiles, readWatch, snapshot, writeFastPath, writeWatch } from './lib/shell-writes.mjs';
 import { audience } from './lib/audience.mjs';
 import { logWatchEvent } from './lib/snapshot.mjs';
@@ -72,7 +72,7 @@ function plainRoot(cwd) {
 async function main() {
   let out = {};
   const asked = harnessArg(process.argv);
-  let n = { harness: asked, viaCursor: false };
+  let n = { harness: asked, runner: asked };
   let commonDir = null;
   let job = null;
   try {
@@ -96,8 +96,8 @@ async function main() {
       process.stdout.write(JSON.stringify(n.harness === 'agy' ? deliverNotes(commonDir, n.sessionId) : {}) + '\n');
       process.exit(0);
     }
-    // Cursor also runs the Claude Code registration; where it has its own, that one answers.
-    if (n.viaCursor && cursorRunsOwn(root, 'cards')) throw new Error('cursor runs its own');
+    // Cursor and Grok Build also run another agent's registration; where they have their own, that one answers.
+    if (runnerHasOwn(root, 'cards', asked, n.runner)) throw new Error('the agent runs its own');
     const payload = { tool_name: n.toolName, tool_input: n.toolInput, session_id: n.sessionId };
     const prefs = readPrefs(commonDir);
     // Cards switched off show no card; the no-record nudge (its own switch) still speaks.

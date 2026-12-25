@@ -9,6 +9,8 @@ export const PRESENCE_SCHEMA = 'bravos.presence/v1';
 export const PRESENCE_AGENTS = ['claude', 'codex', 'omp', 'opencode', 'cursor', 'agy', 'hermes', 'other'];
 /** working: a turn is running. waiting: the turn ended and the agent waits for its person. idle: quiet. ended: closed. */
 export const PRESENCE_STATES = ['working', 'waiting', 'idle', 'ended'];
+// Grok Build's terminal agent is the Cursor CLI renamed: it is listed under cursor, the name every reader of these files (older desktop apps too) already knows.
+const LISTED_AS = { grok: 'cursor' };
 const SESSION = /^[A-Za-z0-9_-]{1,128}$/;
 const KEEP_MS = 24 * 3600_000;
 const KEEP_ENDED_MS = 3600_000;
@@ -16,11 +18,12 @@ const MAX_FILES = 32;
 
 const STATE_OF = { start: 'waiting', prompt: 'working', tool: 'working', stop: 'waiting', end: 'ended' };
 
-/** The agent a hook ran for: its --harness, else Claude Code when it set CLAUDE_PROJECT_DIR, else Codex when the payload's transcript is under .codex. */
+/** The agent a hook ran for: its --harness, else Grok Build when it says it started the hook (it runs Claude Code's), else Claude Code when it set CLAUDE_PROJECT_DIR, else Codex when the payload's transcript is under .codex. */
 export function hookHarness(argv, env, payload) {
   const i = argv.indexOf('--harness');
   const v = i === -1 ? null : argv[i + 1];
   if (v) return v === 'agents' ? 'codex' : v;
+  if (env.GROK_HOOK_EVENT) return 'grok';
   if (env.CLAUDE_PROJECT_DIR) return 'claude';
   return typeof payload?.transcript_path === 'string' && /[\\/]\.codex[\\/]/.test(payload.transcript_path) ? 'codex' : 'other';
 }
@@ -64,10 +67,16 @@ export function describeTool(root, tool, input) {
   if (!name) return null;
   const i = input && typeof input === 'object' ? input : {};
   const raw = [i.file_path, i.notebook_path, i.path, i.filePath].find((v) => typeof v === 'string' && v);
-  if (!raw) return /^(bash|shell|run_command|exec_command|local_shell)$/i.test(name) ? 'Running a command' : name;
+  if (!raw) return /^(bash|shell|run_command|exec_command|local_shell|run_terminal_command)$/i.test(name) ? 'Running a command' : name;
   const rel = isAbsolute(raw) ? relative(root, raw) : raw;
   const shown = rel.startsWith('..') || isAbsolute(rel) ? raw.split(/[\\/]/).pop() : rel.split(sep).join('/');
   return `${name} ${shown}`.slice(0, 200);
+}
+
+/** Whether a hook of Bravos's has already run in this session here (it left a presence file). */
+export function sessionSeen(folder, sessionId) {
+  const root = typeof sessionId === 'string' && SESSION.test(sessionId) ? findRepoRoot(folder) : null;
+  return root !== null && existsSync(join(sessionsDir(root), `${sessionId}.json`));
 }
 
 function readJson(file) {
@@ -119,7 +128,8 @@ export function notePresence(folder, { harness, sessionId, event, tool = null, t
     const file = join(dir, `${sessionId}.json`);
     const before = readJson(file);
     const at = now.toISOString();
-    const agent = PRESENCE_AGENTS.includes(harness) ? harness : 'other';
+    const named = Object.hasOwn(LISTED_AS, harness) ? LISTED_AS[harness] : harness;
+    const agent = PRESENCE_AGENTS.includes(named) ? named : 'other';
     const state = STATE_OF[event];
     const doing = event === 'tool' ? describeTool(root, tool, toolInput) : state === 'working' ? before?.doing ?? null : null;
     const record = {

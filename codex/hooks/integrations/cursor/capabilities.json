@@ -1,17 +1,17 @@
 {
   "schema": "bravos.integration/v1",
   "id": "cursor",
-  "name": "Cursor",
+  "name": "Grok Build (formerly Cursor)",
   "supported": true,
   "skills": {
     "invoke": "name"
   },
   "sessionStart": {
     "context": true,
-    "mechanism": "sessionStart hook: additional_context",
+    "mechanism": "sessionStart hook, or beforeSubmitPrompt on the first message where the app ran none: additional_context",
     "resume": null,
     "compact": null,
-    "requires": "the workspace trusted in Cursor"
+    "requires": "the workspace trusted in the app"
   },
   "subagents": {
     "value": true,
@@ -43,6 +43,7 @@
     "format": "cursor-hooks",
     "events": [
       "sessionStart",
+      "beforeSubmitPrompt",
       "preToolUse",
       "postToolUse"
     ]
@@ -50,9 +51,13 @@
   "checked": {
     "docs": "2026-11-29",
     "sources": [
+      "https://docs.grok.com/build/agents-window/hooks",
+      "https://docs.grok.com/build/agents-window/reference/third-party-hooks",
       "https://cursor.com/docs/agent/hooks",
       "https://cursor.com/docs/agent/subagents",
       "https://cursor.com/docs/cli/overview",
+      "https://forum.cursor.com/t/hooks-service-never-runs-plugin-declared-sessionstart-hooks-plugin-manifests-ignored/179754",
+      "https://forum.cursor.com/t/agents-window-ignores-sessionstart-additional-context-claude-code-project-hooks-no-longer-load-3-24-9/174143",
       "https://cursor.com/docs/context/mcp"
     ],
     "live": {
@@ -64,7 +69,9 @@
       },
       "notes": [
         "the CLI needs the workspace trusted first (asked once; the live run passed --trust for a scratch repo Bravos wrote)",
-        "Cursor also runs the hooks in .claude/settings.json"
+        "it also runs the hooks in .claude/settings.json",
+        "Cursor became Grok Build on 2026-11-30; the hook pages were read again on 2026-12-24 and describe the same .cursor/hooks.json contract",
+        "Grok Build 3.36.4 on macOS, run on 2026-12-24: it loaded the project hooks and ran preToolUse and postToolUse; sessionStart ran in one new chat of three and not in the first chat after the app started, where beforeSubmitPrompt gave the briefing and its additional_context reached the agent; subagents get neither"
       ],
       "documentedOnly": [
         "background",
@@ -75,9 +82,9 @@
     },
     "unconfirmed": [
       "whether sessionStart fires on resume or compact",
-      "whether the CLI reads .cursor/hooks.json for every event",
+      "whether the CLI from before the rename reads .cursor/hooks.json for every event",
       "built-in completion sound or banner",
-      "whether Cursor also reads the root .mcp.json (its MCP page names only .cursor/mcp.json and ~/.cursor/mcp.json)"
+      "whether the app also reads the root .mcp.json (its MCP page names only .cursor/mcp.json and ~/.cursor/mcp.json)"
     ]
   }
 }

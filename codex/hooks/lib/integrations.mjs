@@ -6,6 +6,7 @@ const FILES = {
   claude: new URL('../integrations/claude/capabilities.json', import.meta.url),
   codex: new URL('../integrations/codex/capabilities.json', import.meta.url),
   cursor: new URL('../integrations/cursor/capabilities.json', import.meta.url),
+  grok: new URL('../integrations/grok/capabilities.json', import.meta.url),
   agy: new URL('../integrations/agy/capabilities.json', import.meta.url),
   opencode: new URL('../integrations/opencode/capabilities.json', import.meta.url),
   omp: new URL('../integrations/omp/capabilities.json', import.meta.url),

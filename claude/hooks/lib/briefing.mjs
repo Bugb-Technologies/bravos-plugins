@@ -226,14 +226,17 @@ function intentLine(intent, harness, handoff = false, appState = null) {
   if (appState) return `Intent: kept in SDR-0, the application's own record (${appState === 'adopted' ? 'binding' : appState}; bravos records show SDR-0)${appState === 'adopted' ? '' : `: its owner fills it in and approves it (${records})`}`;
   if (intent.status !== 'none') return `Intent: the retired intake's .guardlink/intent.md is still here (${intent.invariants} design rule${intent.invariants === 1 ? '' : 's'}) and nothing reads it any more — offer the person once this session to carry its confirmed rules into SDR-0, the application's own record: bravos records new --app --from-intent (${records} step 6); it binds once a person approves it. Never adopt it for them.`;
   const offer = `offer the person SDR-0, the application's own record: bravos records new --app writes it blank for the team to fill in, in their own words (${records} step 6); once approved it binds every change`;
-  const begin = handoff ? ` Setup just finished here and the person expects Bravos to begin: in your first reply, ${offer}, and start annotating. If their first message asks for something else, do that and start this alongside.` : '';
+  const begin = handoff ? ` Setup just finished here and the person expects Bravos to begin: in your first reply, ${offer}. Start annotating ${FIRST_TASK}, alongside what they ask.` : '';
   return `Intent: none yet — ${offer}. Annotation goes on meanwhile; never write the record's decisions yourself.${begin}`;
 }
 
 
+// @comment -- "When a background helper starts: with the first real task, never on a greeting. It spends the person's own model allowance, and a session opened with hello, or opened and left, asked for nothing. Every line that starts a helper uses these words."
+const FIRST_TASK = "with the person's first real task (a question about this code or work on it, never a greeting or small talk)";
+
 const SKILL_SIGIL = { claude: '/', codex: '$', omp: '/skill:', opencode: '/' };
 
-// @comment -- "The background annotation pass: while coverage is under 100%, the briefing asks the agent to start one bravos-annotate slice in a subagent in its first reply, beside whatever the person asked, and to say so. Not on resume or compact (the session already had its pass), not in CI (the nightly is the annotator there), not when the person switched it off (bravos prefs set annotate off) or BRAVOS_AUTO_ANNOTATE=off is set, and not when coverage is unknown. A harness without subagents offers the pass instead."
+// @comment -- "The background annotation pass: while coverage is under 100%, the briefing asks the agent to start one bravos-annotate slice in a subagent with the person's first real task (FIRST_TASK), beside it, and to say so. Not on resume or compact (the session already had its pass), not in CI (the nightly is the annotator there), not when the person switched it off (bravos prefs set annotate off) or BRAVOS_AUTO_ANNOTATE=off is set, and not when coverage is unknown. A harness without subagents offers the pass instead."
 // @comment -- "What the briefing needs to say about background drafting, without network: the state of the drafting queue (the reviewed ledger's modules needing a record, minus those with a draft branch), by module name only. Never throws."
 export function readDraftsBrief(root) {
   try {
@@ -256,7 +259,7 @@ export function draftsLine(i) {
   const skill = skillRef(i.harness, 'bravos-records');
   // Asked of the agent's capabilities (hooks/integrations): beside the request where subagents run in the background, after it where the agent waits for them, else offered once.
   const where = can(i.harness, 'background') ? '' : can(i.harness, 'subagents') ? "; this agent waits for its subagents, so start it after answering the person's request" : '; where this harness has no subagents, offer it once instead';
-  return `Background drafting: ${all} in the reviewed module ledger need a security decision record and have none. In your first reply, start one background subagent alongside the person's request${where}: it runs bravos records drafts and drafts the modules it lists (${d.queue.length} now; one per module, each on its own branch and worktree through bravos records draft "<module>"), following ${skill}: only what the application's record and people stated, cited; code as observed, never a decision; Not a bug left for the person. It pushes nothing: when it ends, tell the person in one line which drafts are ready and ask whether to open their pull requests, which a code owner then reviews.${d.open?.length ? ` Already waiting for review: ${d.open.join(', ')}.` : ''} The person switches this off with bravos prefs set drafts off --by "<their name>".`;
+  return `Background drafting: ${all} in the reviewed module ledger need a security decision record and have none. ${FIRST_TASK[0].toUpperCase()}${FIRST_TASK.slice(1)}, start one background subagent alongside the person's request${where}: it runs bravos records drafts and drafts the modules it lists (${d.queue.length} now; one per module, each on its own branch and worktree through bravos records draft "<module>"), following ${skill}: only what the application's record and people stated, cited; code as observed, never a decision; Not a bug left for the person. It pushes nothing: when it ends, tell the person in one line which drafts are ready and ask whether to open their pull requests, which a code owner then reviews.${d.open?.length ? ` Already waiting for review: ${d.open.join(', ')}.` : ''} The person switches this off with bravos prefs set drafts off --by "<their name>".`;
 }
 
 // @comment -- "How findings are proven here, in one line for the agent, from .guardlink/proving.md as it is on disk (or the default, auto, with none) and the background state: auto tests this machine's own app through the default loopback grant without asking; ask (or an unreadable file, or a bravos-cxg that cannot yet contain redirects) asks the person in chat before each test and then runs it the same way; schedule leaves tests to the scheduled run; none tests nothing. Never a question about how to prove, never a commit, branch or merge to make first."
@@ -290,7 +293,7 @@ export function backgroundLine(i) {
   if (!Number.isFinite(coverage) || coverage >= 100) return null;
   if (i.autoAnnotate === false || i.prefs?.annotate?.value === 'off') return null;
   const skill = skillRef(i.harness, 'bravos-annotate');
-  const when = 'in your first reply';
+  const when = FIRST_TASK;
   // @comment -- "How the pass is started is asked of the agent's capabilities (hooks/integrations/<agent>/capabilities.json): beside the person's request where subagents run in the background; after the answer where the agent waits for its subagents (Codex); offered once where subagents are absent or unconfirmed."
   const how = can(i.harness, 'background')
     ? `start one background annotation pass in a subagent (${skill}, one slice at its default budget) alongside the person's request, and say so in one line`
@@ -308,9 +311,9 @@ export function championLine(i) {
   if (i.proving?.status !== 'set' || i.proving.choice !== 'auto' || hooksLocked(i) || i.background?.on !== true) return null;
   const helper = skillRef(i.harness, 'bravos-campaign');
   const start = can(i.harness, 'background')
-    ? "in your first reply, start one background subagent alongside the person's request, without asking, and say so in one line"
+    ? `${FIRST_TASK}, start one background subagent alongside the person's request, without asking, and say so in one line`
     : can(i.harness, 'subagents')
-      ? "after answering the person's request, start one subagent for it without asking (this agent waits for its subagents, so never before the answer), and say so in one line"
+      ? `${FIRST_TASK}, after answering the person's request, start one subagent for it without asking (this agent waits for its subagents, so never before the answer), and say so in one line`
       : "between the person's requests, work through it yourself without asking, and say so in one line first";
   return `Security champion: on (${i.proving.by}, ${i.proving.date}: "Always test in the background"). ${start}. It runs for the whole session in rounds with a rest between them (${helper}): first whatever code or annotations changed since the last round, then the untested backlog in guardlink hypothesis next's order, then claims to retest; for each, ${skillRef(i.harness, 'bravos-templatize')} writes the kit and ${skillRef(i.harness, 'bravos-prove')} runs it on this machine's app through the default loopback grant (a destructive kit with run-copy), and the replay writes @confirmed or @verified beside the claim. Say nothing while a round finds nothing; when it has results, one short message: what is now confirmed (file and line, marked in the code), what held, what could not be tested and why, and the person's contribution this session (claims tested, findings confirmed, guards verified). A confirmed critical or high is said at once. The person stops it by saying so, or with bravos prefs set background off --by "<their name>".`;
 }
@@ -342,10 +345,10 @@ function backgroundPassLine(i, testing = true) {
   const annotate = Number.isFinite(coverage) && coverage < 100 && i.autoAnnotate !== false && i.prefs?.annotate?.value !== 'off';
   const ref = (n) => skillRef(i.harness, n);
   const start = can(i.harness, 'background')
-    ? "in your first reply, start one background helper in a subagent alongside the person's request, and say so in one line"
+    ? `${FIRST_TASK}, start one background helper in a subagent alongside the person's request, and say so in one line`
     : can(i.harness, 'subagents')
-      ? "after answering the person's request, start one helper in a subagent for it (this agent waits for its subagents, so never before the answer), and say so in one line"
-      : "after answering the person's request, work through it yourself, and say so in one line first";
+      ? `${FIRST_TASK}, after answering the person's request, start one helper in a subagent for it (this agent waits for its subagents, so never before the answer), and say so in one line`
+      : `${FIRST_TASK}, after answering the person's request, work through it yourself, and say so in one line first`;
   const scan = behind
     ? (summary?.sha ? `a scan of the files changed since the newest SAST run (bravos sast run --scope <the files git diff --name-only ${String(summary.sha).slice(0, 12)}..HEAD lists>; machine time, no tokens)` : 'a first scan (bravos sast run; machine time, no tokens)')
     : null;

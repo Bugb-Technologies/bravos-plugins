@@ -4,13 +4,13 @@
     "name": "BugB Technologies",
     "url": "https://www.bugb.io"
   },
-  "description": "Threat model, pentests, code graph and SAST for your coding agent.",
+  "description": "Security for the code your coding agent writes.",
   "plugins": [
     {
       "name": "bravos",
       "source": "./copilot",
-      "description": "Bravos makes your coding agent work the threat model (guardlink), authorized pentests (bravos-cxg), the code graph and SAST, with the evidence kept in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
-      "version": "1.40.0"
+      "description": "Finds the risks in the code your agent writes, tests them on your own app, and holds a pull request that adds a risk nobody has named. The findings stay in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
+      "version": "1.41.0"
     }
   ]
 }
