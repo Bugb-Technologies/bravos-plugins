@@ -3,7 +3,7 @@ import { cardLines, cardText } from './hook-card.mjs';
 import { realNearest, spawnSync } from './proc.mjs';
 import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { logicalFile, touchedFiles } from './cards.mjs';
+import { claimFile, logicalFile, touchedFiles } from './cards.mjs';
 import { moduleForFile, readLedger } from './ledger.mjs';
 import { adoptedRecords, allRecords, appWide, recordsForFile, ruleOfThreat } from './records.mjs';
 import { oneLine } from './repo-files.mjs';
@@ -285,6 +285,8 @@ export function ruleChanges(root, files, threats) {
   if (!threats.size) return [];
   const out = [];
   for (const rel of files) {
+    // A document's example of a claim breaks no rule.
+    if (!claimFile(rel)) continue;
     const now = read(root, rel);
     if (now === null) continue;
     const before = head(root, rel);

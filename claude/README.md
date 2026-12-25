@@ -1,6 +1,6 @@
 # Bravos plugins
 
-Bravos 1.40.0 for the coding agent you already use. Each plugin carries the same 20
+Bravos 1.41.0 for the coding agent you already use. Each plugin carries the same 20
 skills and the guardlink MCP registration. The plugin ships hook scripts where
 supported; the session-start briefing loads by itself where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
@@ -44,10 +44,43 @@ Then install the plugin for your agent:
 | VS Code (agent plugins) | add `Bugb-Technologies/bravos-plugins` to `chat.plugins.marketplaces`, then install Bravos from the Agent Customizations view |
 | Gemini CLI | `gemini extensions install https://github.com/Bugb-Technologies/bravos-plugins` |
 | Antigravity | `agy plugin install https://github.com/Bugb-Technologies/bravos-plugins` |
-| Cursor (Teams and Enterprise) | Dashboard → Plugins → Import from Repo → `https://github.com/Bugb-Technologies/bravos-plugins` |
+| Grok Build, formerly Cursor (Teams and Enterprise) | Dashboard → Plugins → Import from Repo → `https://github.com/Bugb-Technologies/bravos-plugins` |
 
 You do not need a plugin: `bravos setup` in a repository installs the same skills,
 hooks and MCP wiring for every agent it finds, and commits them with the code.
+
+## Try it
+
+After the CLI and the plugin are installed, open a repository and ask your agent:
+
+- "Where do I start on security here?" The `bravos` skill reads the threat model and names the next step.
+- "Find the threats in this repository." It writes each risk it finds next to the code, as a GuardLink annotation.
+- "Check this branch before I open a pull request." It lists the risks the branch adds. This one needs the Team plan or the trial.
+
+If something does not work, run `bravos doctor`. It says which tools are missing and how to add them.
+
+## What the plugin runs by itself
+
+Three hooks run without being asked. Each is readable JavaScript in `hooks`.
+
+- **When a session starts,** the plugin runs read-only `git`, `guardlink` and `gh` commands in your
+  repository and gives the agent a short security briefing. It renews this machine's licence when
+  that is due, and once a day it asks the npm registry whether a newer Bravos is out. On a machine
+  without the CLI it only shows how to install it.
+- **Before an edit or a shell command,** in a repository that keeps security decision records, it runs
+  `bravos hook record-guard`. The first edit to code that a record covers is stopped once so the
+  agent reads the record first, and it stops the agent from approving a decision that belongs to a
+  person. Without the CLI or without records it does nothing.
+- **After an edit or a shell command,** it compares the changed files with the last commit and shows a
+  card for a new serious risk. It can also show a desktop notification, if you turned that on.
+  If you use the Bravos desktop app, a job you send from it reaches the agent here, from a file in
+  `.bravos/watch/inbox`. Only the jobs Bravos lists are taken, and their words come from Bravos.
+
+The hooks keep small state files in `.bravos/watch` (ignored by git), in the git directory and in
+`~/.bravos`. They never change your code or your agent's permission settings.
+
+To switch parts off, set `BRAVOS_UPDATE_CHECK`, `BRAVOS_REFRESH`, `BRAVOS_THREAT_CARDS`,
+`BRAVOS_PRESENCE` or `BRAVOS_JOBS` to `off`.
 
 ## Where data goes
 
@@ -57,11 +90,20 @@ can reach these destinations (some features are optional):
 - **account.bugb.io:**
   - `bravos account activate` signs this machine in once, in the browser. The
     portal records the machine under its name (its hostname), so you and your
-    team's owners and admins can see it and sign it out.
+    team's owners and admins can see it and sign it out. It also gets a one-way
+    fingerprint of the machine, used to allow one free trial per person and machine:
+    a hash of the operating system's machine id, never the id itself, and none in a
+    container or CI.
   - While the machine is signed in, Bravos renews its licence there automatically,
-    every few days: the session hook or the CLI sends the machine's secret, and the
-    portal records the time, your CLI version and a one-way digest of your IP
-    address. Licences for CI and licences imported from a file are never renewed.
+    every few days: the session hook or the CLI sends the machine's secret and the
+    same fingerprint, and the portal records the time, your CLI version and a one-way
+    digest of your IP address.
+    A team's trial licence is not renewed. Bravos sends it to the portal
+    to ask whether the trial still runs. After an answer it does not ask again by itself
+    for six hours. `BRAVOS_REFRESH=off` stops both.
+    Licences for CI and licences imported from a file are not renewed this way.
+  - In a CI job that uses a licence for CI, Bravos sends that licence to the portal
+    once in the job and gets back a copy that lasts a day.
   - `bravos setup` downloads the SAST analyzer and the code graph with your licence,
     using artifact download URLs returned by the portal.
 

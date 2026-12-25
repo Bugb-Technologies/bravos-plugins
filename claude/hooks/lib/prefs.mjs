@@ -128,7 +128,7 @@ export function commitsLine(prefs) {
     : `Commits: leave Bravos's own files uncommitted and list them; do not ask (${whose}).`;
 }
 
-// @comment -- "The hand-off from bravos setup to the first agent session: a dated marker in this clone's git directory saying setup just finished here and the person expects Bravos to begin. While it is fresh, the briefing tells the agent, in its first reply, to begin: start annotating and offer the application's record (SDR-0); without it, or after a few days, the briefing only offers, so a session opened for something else is never taken over. Like the preferences, nothing in a repository's tree can write it."
+// @comment -- "The hand-off from bravos setup to the first agent session: a dated marker in this clone's git directory saying setup just finished here and the person expects Bravos to begin. While it is fresh, the briefing tells the agent to begin: offer the application's record (SDR-0) in its first reply and start annotating with the first real task; without it, or after a few days, the briefing only offers, so a session opened for something else is never taken over. Like the preferences, nothing in a repository's tree can write it."
 export const HANDOFF_DAYS = 3;
 export const handoffFile = (commonDir) => join(commonDir, 'bravos', 'handoff.json');
 

@@ -1,0 +1,83 @@
+{
+  "schema": "bravos.integration/v1",
+  "id": "grok",
+  "name": "Grok Build in the terminal (grok)",
+  "supported": true,
+  "skills": {
+    "invoke": "name"
+  },
+  "sessionStart": {
+    "context": false,
+    "mechanism": "SessionStart hook: systemMessage is shown to the person, nothing reaches the model; the Bravos block in AGENTS.md has the agent run the briefing",
+    "resume": null,
+    "compact": null,
+    "requires": "the folder trusted in Grok Build (/hooks-trust, once)"
+  },
+  "subagents": {
+    "value": true,
+    "mechanism": "spawn_subagent (Task)"
+  },
+  "background": {
+    "value": "beside",
+    "mechanism": "background subagents"
+  },
+  "turnEnd": {
+    "hook": true,
+    "canContinue": true,
+    "mechanism": "Stop: decision block, whose reason reaches the model"
+  },
+  "personMessage": {
+    "value": true,
+    "mechanism": "systemMessage at session start; not on a tool call's hook, whose card the agent is asked to show"
+  },
+  "notifications": {
+    "hook": true,
+    "mechanism": "Notification hook (idle_prompt, permission_prompt, task_complete)"
+  },
+  "mcp": {
+    "value": true,
+    "mechanism": ".cursor/mcp.json and .mcp.json (mcpServers, stdio)"
+  },
+  "wired": {
+    "file": ".grok/hooks/bravos.json",
+    "format": "claude-settings",
+    "events": [
+      "SessionStart",
+      "PreToolUse",
+      "PostToolUse"
+    ]
+  },
+  "checked": {
+    "docs": "2026-12-24",
+    "sources": [
+      "https://docs.grok.com/build/features/hooks",
+      "https://docs.grok.com/build/features/mcp-servers",
+      "https://docs.grok.com/build/features/project-rules"
+    ],
+    "live": {
+      "date": "2026-12-24",
+      "version": "grok 1.0.116",
+      "seen": {
+        "sessionStart": "runs; its text does not reach the model",
+        "preToolUse": "live: a deny's reason reaches the model, cut to 256 characters",
+        "postToolUse": "live: additionalContext reaches the model",
+        "mcp": "live: .cursor/mcp.json is read"
+      },
+      "notes": [
+        "the hooks in .cursor/hooks.json are refused while its cursor_hook_entries feature is off, which is the default",
+        "it also runs the hooks in .claude/settings.json, with tool names and inputs of its own",
+        "project hooks run only in a trusted folder"
+      ],
+      "documentedOnly": [
+        "background",
+        "turnEnd",
+        "personMessage",
+        "notifications"
+      ]
+    },
+    "unconfirmed": [
+      "whether SessionStart's source load (a reopened session) is ever sent for a new one",
+      "whether a systemMessage is shown to the person after a tool call"
+    ]
+  }
+}

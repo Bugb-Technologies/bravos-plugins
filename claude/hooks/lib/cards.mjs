@@ -14,12 +14,22 @@ const MAX_FILES = 40;
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_SEEN = 4000;
 
-// An exposes line: the asset, "to", the threat, a severity in brackets, optional refs, then the quoted description.
-const EXPOSES = /@exposes\s+(\S+)\s+to\s+(#[\w.-]+)\s*\[(critical|high|p0|p1)\]([^"\n]*?)(?:--\s*"((?:[^"\\]|\\.)*)"|\s*(?:\*\/)?\s*$)/i;
+// Files whose claims are not in the threat model, by GuardLink's own scan: documents, and the trees it leaves out (installed, built, tests, Bravos's copies under .bravos/).
+const DOCUMENT = /\.(md|mdx|mdc|markdown|txt|rst|adoc)$/i;
+const UNREAD_TREE = /(^|\/)(node_modules|dist|build|\.git|__pycache__|target|vendor|\.next|tests?|__tests__|\.bravos|\.bugb)\//;
+
+// @comment -- "Whether a claim written in this file is one: GuardLink reads it there. A SKILL.md, a reference or a README shows how a claim is written, and reading its examples as findings showed the person threats that do not exist (#threat on #asset) after every bravos setup. A .gal sidecar holds claims wherever it is."
+export function claimFile(rel) {
+  const f = String(rel ?? '');
+  return /\.gal$/i.test(f) || !(DOCUMENT.test(f) || UNREAD_TREE.test(f));
+}
+
+// An exposes line, alone after its comment marker (bare in a sidecar), never one quoted inside code or a sentence: the asset, "to", the threat, a severity in brackets, optional refs, then the quoted description.
+const EXPOSES = /^\s*(?:(?:\/\/+|#+|\/?\*+|\(\*+|\{-|--|;+|<!--|%+|'|REM\b)[!<^|]{0,3}\s*)?@exposes\s+(\S+)\s+to\s+(#[\w.-]+)\s*\[(critical|high|p0|p1)\]([^"\n]*?)(?:--\s*"((?:[^"\\]|\\.)*)"|\s*(?:\*\/)?\s*$)/i;
 
 export const cardsFile = (commonDir) => join(commonDir, 'bravos', 'cards.json');
 
-// @comment -- "The repository files an edit touched: file_path or notebook_path in the tool input (and the names other agents use: filePath, path, Path, target_file, TargetFile, a paths list), and every path an apply_patch text names (*** Add File / *** Update File / *** Move to). Paths outside the repository are dropped, so a payload cannot point the hook at other files."
+// @comment -- "The repository files an edit touched: file_path or notebook_path in the tool input (and the names other agents use: filePath, path, Path, target_file, target_notebook, TargetFile, a paths list), and every path an apply_patch text names (*** Add File / *** Update File / *** Move to). Paths outside the repository are dropped, so a payload cannot point the hook at other files."
 // @mitigates #threat-cards against #out-of-repo-read using #repo-bound-paths -- "touchedFiles() keeps only paths that resolve inside the repository root and outside .git, so a crafted tool payload cannot make the hook read other files"
 export function touchedFiles(root, toolInput) {
   const out = new Set();
@@ -35,10 +45,11 @@ export function touchedFiles(root, toolInput) {
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
   add(input.file_path);
   add(input.notebook_path);
-  // Other agents name the file differently: opencode filePath, omp and Antigravity path, Cursor target_file; a multi-file edit lists paths.
+  // Other agents name the file differently: opencode filePath, omp and Antigravity path, Cursor target_file, Grok Build's Cursor tool set target_notebook; a multi-file edit lists paths.
   add(input.filePath);
   add(input.path);
   add(input.target_file);
+  add(input.target_notebook);
   add(input.TargetFile);
   add(input.Path);
   for (const p of Array.isArray(input.paths) ? input.paths.slice(0, MAX_FILES) : []) add(p);
@@ -68,6 +79,7 @@ function headLines(root, rel) {
 export function newExposures(root, files) {
   const out = [];
   for (const rel of files) {
+    if (!claimFile(rel)) continue;
     const abs = join(root, rel);
     let text;
     try {
