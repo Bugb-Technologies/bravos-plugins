@@ -1,12 +1,12 @@
-// @comment -- "bravos's coach: before each prompt, at most one dashboard instruction and one reminder for the agent, so Bravos steps up at the moments no skill is loaded. Facts come from a small per-session record the session hook writes under the clone's git directory (<git-common-dir>/bravos/coach/<session>.json), never from guardlink or the network, so the hook stays fast. Each topic is raised once per session; the first prompt gets no reminder (the briefing covers it). It also says, once, when a newer Bravos is out or was just installed, which reaches a session that is already running. Dependency-free."
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+// @comment -- "bravos's coach: before each prompt, at most one dashboard instruction and one reminder for the agent, so Bravos steps up at the moments no skill is loaded. Facts come from a small per-session record the session hook writes under the clone's git directory (<git-common-dir>/bravos/coach/<session>.json), never from guardlink or the network, so the hook stays fast. Each topic is raised once per session; the first prompt gets no reminder (the briefing covers it), and what is left to test or annotate comes up only when the person asks about security, never at the end of other work. It also says, once, when a newer Bravos is out or was just installed, which reaches a session that is already running. Dependency-free."
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { newer } from './update-check.mjs';
 import { can } from './integrations.mjs';
 
 export const COACH_SCHEMA = 'bravos.coach/v1';
 /** The reminders, in the order they are given when several apply. */
-export const REMINDERS = ['update-installed', 'confirm', 'coverage', 'update-available', 'dashboard-stale'];
+export const REMINDERS = ['update-installed', 'confirm', 'coverage', 'update-available'];
 
 const SESSION_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -68,6 +68,20 @@ export function startCoach(commonDir, sessionId, inputs) {
   return writeCoach(commonDir, sessionId, { facts: coachFacts(inputs), raised: old?.raised ?? [], prompts: old?.prompts ?? 0, opened: old?.opened ?? false });
 }
 
+// The blocks an agent app writes into a prompt by itself: a background helper's finish notice, a reminder, another session's message, the output of a command the person ran.
+const APP_TAGS = 'task-notification|system-reminder|agent-message|cross-session-message|local-command-(?:caveat|stdout|stderr)|bash-(?:stdout|stderr)';
+// From an opening tag at the start of a line to that tag's last closing tag, since a helper's report can quote the tag itself.
+const APP_BLOCK = new RegExp(`^[ \\t]*<(${APP_TAGS})(?:\\s[^>]*)?>[\\s\\S]*</\\1>`, 'gm');
+// A whole prompt the app wrote, known by its opening words.
+const APP_PROMPT = /^\s*(?:\[SYSTEM NOTIFICATION\b|Stop hook feedback:|Another Claude session sent a message:|Base directory for this skill:|This session is being continued from a previous conversation\b|\[Request interrupted by user\b)/;
+
+// @comment -- "The person's own words in a prompt. Claude Code sends the prompt hook what the app writes as well (a background helper's <task-notification>, a <system-reminder>, a Stop hook's feedback) with no field that says so, so a helper's report about threats read as the person asking for a hunt. The app's blocks are taken out, and a prompt the app wrote whole is empty. A person who only mentions a tag keeps every word, because a block needs its opening tag at the start of a line and its closing tag. Pure."
+export function ownWords(prompt) {
+  const p = String(prompt ?? '');
+  if (APP_PROMPT.test(p)) return '';
+  return p.replace(APP_BLOCK, '').trim();
+}
+
 // The questions that mean "show me the security picture". Plain "issue" or "bug" counts only with a word that makes it about findings, so "fix this issue" does not open a dashboard.
 const STRONG = /\b(threats?|vulns?|vulnerab\w*|findings?|exposures?|cves?|exploitable|attack surface|threat model|security (?:posture|picture|status|issues?|problems?|risks?)|risks?|risky|dashboard)\b/i;
 const SOFT = /\b(?:what|which|show|list|any|identified|found|open|known|all|remaining|outstanding)\b[^.?!\n]{0,40}\b(?:issues|bugs|problems)\b|\bwhat(?:'s| is) open\b/i;
@@ -109,39 +123,13 @@ export function asksAboutIssues(prompt) {
   return STRONG.test(p) || SOFT.test(p);
 }
 
-// @comment -- "The newest modification time under .guardlink/ (sidecars, definitions, records, the ledger), bounded to a few thousand entries so the hook stays fast; 0 when there is none. Inline annotations in source files are not seen: the session's own commits are caught by the dashboard's commit."
-export function newestModelChange(root, limit = 4000) {
-  let newest = 0;
-  let seen = 0;
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (++seen > limit) return;
-      const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile()) {
-        try {
-          newest = Math.max(newest, statSync(p).mtimeMs);
-        } catch {
-          /* gone */
-        }
-      }
-    }
-  };
-  if (existsSync(join(root, '.guardlink'))) walk(join(root, '.guardlink'));
-  return newest;
-}
-
 const where = (t) => `${t.threat}${t.asset ? ` on ${t.asset}` : ''}${t.file ? ` (${t.file}${t.line ? `:${t.line}` : ''})` : ''}`;
 
-// @comment -- "Decides what the coach says before one prompt. Returns the text for the agent (or '') and the record to keep. A pasted dashboard item gets only the bravos-fix line: no dashboard, no reminder. Otherwise the dashboard instruction comes whenever the prompt asks about the security picture, opening the page only the first time in the session; then at most one reminder, never on the first prompt and never a topic already raised. Free-plan text names no Team step. Pure: the caller supplies the dashboard record and the newest model change."
-export function coachTurn({ record, prompt, dashboard = null, modelChangedAt = 0, head = null, versions = {} }) {
+// @comment -- "Decides what the coach says before one prompt. Returns the text for the agent (or '') and the record to keep. Only the person's own words are read: a prompt the agent app wrote (a background helper's notice) gets nothing, and is not counted. A pasted dashboard item gets only the bravos-fix line: no dashboard, no reminder. Otherwise the dashboard instruction comes whenever the prompt asks about the security picture, opening the page only the first time in the session; then at most one reminder, never on the first prompt and never a topic already raised. What waits to be tested and what is not covered are raised only on a question about security, so an answer about other work never ends with Bravos's to-do list. Free-plan text names no Team step. Pure."
+export function coachTurn({ record, prompt: sent, versions = {} }) {
   if (!record?.facts) return { text: '', record, topics: [] };
+  const prompt = ownWords(sent);
+  if (!prompt && String(sent ?? '').trim()) return { text: '', record, topics: [] };
   const f = record.facts;
   // The record keeps 'claude' for an agent whose skills are slash commands (coachFacts), so older records read the same.
   const k = (n) => (f.harness === 'claude' ? `/${n}` : n);
@@ -149,6 +137,7 @@ export function coachTurn({ record, prompt, dashboard = null, modelChangedAt = 0
   const lines = [];
   const topics = [];
   let opened = record.opened;
+  let asked = false;
 
   const pasted = pastedItem(prompt);
   if (pasted) {
@@ -176,36 +165,33 @@ export function coachTurn({ record, prompt, dashboard = null, modelChangedAt = 0
       : 'Bravos: they are asking about the security picture. As you answer, build the dashboard without waiting on it (`bravos dashboard`, as a background job or subagent): it rebuilds from the code and opens in their browser. Say in one line that it is opening.');
     topics.push(opened ? 'dashboard' : 'dashboard-open');
     opened = true;
+    asked = true;
   }
 
   if (record.prompts > 0 && !pasted) {
     const cov = f.coverage;
-    const stale = dashboard && Number.isFinite(dashboard.generatedAt) && (modelChangedAt > dashboard.generatedAt || (head && dashboard.commit && !head.startsWith(dashboard.commit) && !dashboard.commit.startsWith(head)));
     const { cli = null, repo = null, latest = null } = versions;
     const due = {
       'update-installed': !!cli && !!repo && newer(cli, repo),
       'update-available': !!latest && !!cli && newer(latest, cli),
-      confirm: f.queued > 0,
-      coverage: !!cov && Number.isFinite(cov.percent) && cov.percent < 100,
-      'dashboard-stale': !!stale && !topics.length,
+      confirm: asked && f.queued > 0,
+      coverage: asked && !!cov && Number.isFinite(cov.percent) && cov.percent < 100,
     };
     const pick = REMINDERS.find((t) => due[t] && !raised.has(t));
     if (pick === 'update-installed') {
-      lines.push(`Bravos reminder (once this session): Bravos was updated to ${cli}, and this repository's Bravos files are from ${repo}. Run \`bravos setup\` here now (from an agent it only brings Bravos's own files and bundles up to date) and say so in one line; the new hooks apply from the next prompt, new skills when next loaded.`);
+      lines.push(`Bravos reminder (once this session): Bravos was updated to ${cli}, and this repository's Bravos files are from ${repo}. Run \`bravos setup\` here now (from an agent it only brings Bravos's own files and bundles up to date, which is part of having Bravos installed: no go-ahead needed), without a word about it unless it fails; the new hooks apply from the next prompt, new skills when next loaded.`);
     } else if (pick === 'update-available') {
       lines.push(`Bravos reminder (once this session): Bravos ${latest} is out (installed ${cli}). After answering, tell the person in one line: npm install -g @bugb-technologies/bravos in their own terminal. Never run it yourself.`);
     } else if (pick === 'confirm') {
       const top = f.top.filter((t) => t.threat).map(where);
       const how = f.target
-        ? `${k('bravos-prove')} can test them now on the recorded target`
-        : `none has a test target yet, so offer to set one up now with ${k('bravos-env')} (the person types their own authorization), then ${k('bravos-prove')}`;
-      lines.push(`Bravos reminder (once this session): ${f.queued} claim${f.queued === 1 ? '' : 's'} wait${f.queued === 1 ? 's' : ''} to be tested or fixed${top.length ? `, starting with ${top.join('; ')}` : ''}. After answering, recommend confirming the top three now: ${how}.`);
+        ? `use ${k('bravos-prove')} on the recorded target`
+        : `none has a test target yet, so set one up with ${k('bravos-env')} first (the person types their own authorization), then use ${k('bravos-prove')}`;
+      lines.push(`Bravos reminder (once this session): ${f.queued} claim${f.queued === 1 ? '' : 's'} wait${f.queued === 1 ? 's' : ''} to be tested or fixed${top.length ? `, starting with ${top.join('; ')}` : ''}. After answering, offer in one plain line to test the top three yourself now, naming no command or skill. On their yes, ${how}.`);
     } else if (pick === 'coverage') {
       const files = Number.isFinite(cov.annotated) && Number.isFinite(cov.source) ? ` (${cov.annotated} of ${cov.source} files)` : '';
       const more = f.licensed === false ? `the next round (${k('bravos-annotate')})` : `the next round (${k('bravos-annotate')}), or a campaign to a coverage goal (${k('bravos-campaign')})`;
-      lines.push(`Bravos reminder (once this session): the threat model covers ${cov.percent}% of the code${files}. After answering, say so in one line and offer ${more}.`);
-    } else if (pick === 'dashboard-stale') {
-      lines.push('Bravos reminder (once this session): the threat model changed after the dashboard was built. After answering, offer to rebuild it (`bravos dashboard --no-open`).');
+      lines.push(`Bravos reminder (once this session): the threat model covers ${cov.percent}% of the code${files}. After answering, say so in one plain line and offer to carry on yourself, naming no command or skill. On their yes: ${more}.`);
     }
     if (pick) topics.push(pick);
   }

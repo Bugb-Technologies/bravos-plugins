@@ -1,9 +1,9 @@
 {
   "name": "bravos",
-  "version": "1.41.0",
+  "version": "1.43.0",
   "description": "Finds the risks in the code your agent writes, tests them on your own app, and holds a pull request that adds a risk nobody has named. The findings stay in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
   "author": {
-    "name": "BugB Technologies",
+    "name": "Bugb Technologies",
     "url": "https://www.bugb.io"
   },
   "homepage": "https://docs.bugb.io/bravos/",
@@ -25,7 +25,7 @@
     "displayName": "Bravos",
     "shortDescription": "Security for the code your coding agent writes.",
     "longDescription": "Finds the risks in the code your agent writes, tests them on your own app, and holds a pull request that adds a risk nobody has named. The findings stay in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
-    "developerName": "BugB Technologies",
+    "developerName": "Bugb Technologies",
     "category": "Security",
     "capabilities": [
       "Read",

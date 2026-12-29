@@ -52,7 +52,8 @@ export async function workingChanges(root, env, run) {
   const o = { cwd: root, env };
   const out = new Set();
   const [diff, untracked] = await Promise.all([
-    run('git', ['diff', '--name-only', 'HEAD', '-z', '--no-renames', '--'], o),
+    // --relative: a project set up in a subfolder of its repository lists its own files, relative to itself, as ls-files does.
+    run('git', ['diff', '--name-only', 'HEAD', '-z', '--no-renames', '--relative', '--'], o),
     run('git', ['ls-files', '-z', '--others', '--exclude-standard'], o),
   ]);
   for (const result of [diff, untracked]) {
@@ -102,7 +103,7 @@ function patchPath(header) {
 // @comment -- "Read a zero-context Git patch from a fixed revision to disk, with external diff and text conversion disabled. Keep line ranges and hashes only. Old-side coordinates identify pre-existing dirty hunks even when a later insertion shifts their new line numbers."
 export function gitPatchArgs(base, head) {
   return ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-    '--no-color', '--unified=0', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', base, ...(head ? [head] : []), '--'];
+    '--no-color', '--unified=0', '--relative', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', base, ...(head ? [head] : []), '--'];
 }
 
 export async function changedHunks(root, env, run, base, timeoutMs = 10000) {

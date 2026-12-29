@@ -1,10 +1,10 @@
 BRAVOS SOFTWARE LICENCE
 Version 1.0, 6 November 2026
 
-Copyright (c) 2026 BugB Technologies. All rights reserved.
+Copyright (c) 2026 Bugb Technologies. All rights reserved.
 
-Bravos (the "Software") is proprietary software of BugB Technologies
-("BugB"). It is licensed, not sold. By installing or using the Software you
+Bravos (the "Software") is proprietary software of Bugb Technologies
+("Bugb"). It is licensed, not sold. By installing or using the Software you
 agree to these terms. If you do not agree, do not install or use it.
 
 1. Free use
@@ -17,7 +17,7 @@ agree to these terms. If you do not agree, do not install or use it.
    upkeep, multi-repository workspaces, campaigns, pentests, SAST, the code
    graph, decision records for each module, tickets, attribution and
    trends, the code BOM, and the pull request and CI pages) may be used
-   only with a valid licence issued by BugB through
+   only with a valid licence issued by Bugb through
    https://account.bugb.io, and only within the plan, seats and term that
    licence states, including a trial.
 
@@ -38,7 +38,7 @@ agree to these terms. If you do not agree, do not install or use it.
 
 4. Your content
    The threat models, annotations, reports, templates and other output the
-   Software produces from your code belong to you. BugB claims no rights in
+   Software produces from your code belong to you. Bugb claims no rights in
    them.
 
 5. Third-party components
@@ -65,7 +65,7 @@ agree to these terms. If you do not agree, do not install or use it.
    BEFORE THE CLAIM.
 
 9. Other agreements
-   If you have a separate written agreement with BugB that covers the
+   If you have a separate written agreement with Bugb that covers the
    Software, such as an Enterprise order, that agreement prevails where it
    differs from these terms.
 

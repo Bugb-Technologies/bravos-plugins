@@ -1,6 +1,12 @@
 # Bravos plugins
 
-Bravos 1.41.0 for the coding agent you already use. Each plugin carries the same 20
+**Your agent writes the code. Bravos checks it before it merges.**
+
+Bravos finds the risks in the code your agent writes, tests them on your own app, and
+holds a pull request that adds a risk nobody has named. These plugins bring it into the
+agent you already use. There is also a [Bravos app for Mac and Linux](https://www.bugb.io/download).
+
+This is Bravos 1.43.0. Each plugin carries the same 20
 skills and the guardlink MCP registration. The plugin ships hook scripts where
 supported; the session-start briefing loads by itself where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
@@ -145,11 +151,11 @@ nothing from your sessions.
 
 ## Plans
 
-The research loop is free for one researcher, in any number of repositories. The pre-PR gate
-and autopilot, CI and nightly workflows, scheduled upkeep, workspaces, campaigns,
-pentests, SAST, the code graph, decision records for each module, and tickets and
-attribution in the dashboard are on the Team plan: `bravos account activate` starts a
-30-day trial with no card. See [how licensing works](https://docs.bugb.io/bravos/concepts/how-licensing-works/).
+The Team plan has the pre-PR gate and autopilot, CI and nightly workflows, scheduled upkeep,
+workspaces, campaigns, pentests, SAST, the code graph, decision records for each module, and
+tickets and attribution in the dashboard. `bravos account activate` starts a 30-day trial with
+no card. The research loop is free for one researcher, in any number of repositories.
+See [how licensing works](https://docs.bugb.io/bravos/concepts/how-licensing-works/).
 
 ## Docs
 

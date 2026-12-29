@@ -1,5 +1,6 @@
 // @comment -- "By design, part three: what each open exposure an adopted record makes by design looks like, for the dashboard, bravos report, the briefing and the pre-PR gate alike. An item names the record and its Not a bug item, who it is for, the guard its holds if: cites, the entitlement (none, awaiting review, accepted by whom), the guard's own tests (the attacker claims recorded on the guard's file: held, broken or untested) and whether the guard expired (the code at the cited line changed since the commit the record was adopted at, or its entitlement accepted at: 'guard changed: retest due'). By-design items are left out of vulnerability counts and kept on every page. A confirmed result on the by-design exposure itself is 'confirmed, by design', and passes the gate only once the guard held against attackers (the ledger does not say who ran it; until then it reads 'guard not yet shown' and the guard is the next test); a confirmation whose evidence shows an attacker identity succeeding is never by design. An attacker's success on the guard's own claims is never by design and blocks like any confirmed exploit. Read-only: git and the files only."
 import { spawnSync } from './proc.mjs';
+import { atRev } from './git-paths.mjs';
 import { ledgerProposals, PROPOSALS_FILE } from './entitle-gate.mjs';
 import { intendedFor } from './intended.mjs';
 import { treeReader } from './repo-files.mjs';
@@ -48,7 +49,7 @@ export function guardBaseline(root, record, proposal = null) {
     // Oldest first, bounded: the first commit in which the ledger shows this proposal accepted.
     const commits = (git(root, ['log', '--format=%H', '--reverse', '-n', '200', '--', PROPOSALS_FILE]) ?? '').split('\n').filter((x) => SHA.test(x));
     for (const c of commits) {
-      const p = (ledgerProposals(git(root, ['show', `${c}:${PROPOSALS_FILE}`])) ?? []).find((x) => x.id === proposal.id);
+      const p = (ledgerProposals(git(root, ['show', atRev(c, PROPOSALS_FILE)])) ?? []).find((x) => x.id === proposal.id);
       if (p?.status === 'accepted') {
         if (!base || isAncestor(root, base, c)) base = c;
         break;
@@ -61,7 +62,7 @@ export function guardBaseline(root, record, proposal = null) {
 // @comment -- "Whether the code at a guard's cited line changed since a commit: the working tree against that commit, the file alone, with no context lines; a hunk whose old side touches the cited line or the line either side of it, or an insertion right there, is a change. The cited line is the line as it read at the baseline, since a record that is edited is adopted again. A file gone, or absent at the baseline, counts as changed."
 export function guardChanged(root, baseline, guard) {
   if (!baseline || !guard?.file) return null;
-  if (git(root, ['cat-file', '-e', `${baseline}:${guard.file}`]) === null) return true;
+  if (git(root, ['cat-file', '-e', atRev(baseline, guard.file)]) === null) return true;
   const patch = git(root, ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0', baseline, '--', guard.file]);
   if (patch === null) return null;
   for (const m of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/gm)) {

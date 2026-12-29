@@ -1,9 +1,9 @@
 // @comment -- "The record guard around shell calls (1.29.5): an agent that writes a covered file through the shell (a redirect, tee, sed -i, cp or mv onto it, truncate, dd of=, an interpreter one-liner that opens it for writing) is stopped once before the call, as an edit is; and after every shell call the covered files whose content changed since the last look are found, so their rules are handed over even when the command hid the write. Before: shellWriteTargets reads the obvious forms exactly; when a command also holds a write whose target it cannot read (a variable, an expression: python3 - <<EOF … open(p,'w')), every covered path the command names counts as written, so it is refused once too (a false refusal costs one stop, a miss costs the rule). A command that names no covered path, or hides it entirely, goes through and the after-call check catches it. After: snapshot hashes only the covered files that differ from HEAD (git diff, untracked files), so it stays cheap. The fast path's literals let the shell skip bravos for a command that names no covered path."
 import { realNearest, spawnSync } from './proc.mjs';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { appWide, recordsForFile } from './records.mjs';
+import { adoptedRecords, appWide, recordsForFile } from './records.mjs';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_FILES = 2000;
@@ -176,42 +176,88 @@ export function coveredShellWrites(root, cwd, command, records) {
 // The fast path: literals a command must name to be worth starting bravos for
 // ---------------------------------------------------------------------------------------------
 
-// @comment -- "The literals the shell's fast path looks for before starting bravos on a shell call: for each adopted record but SDR-0, the longest run of each path glob with no wildcard in it (src/reports/ for src/reports/**). A glob with no literal at all writes an empty line, which makes every command go to bravos: the safe side. Written under the git directory, never committed."
-export function fastPathLiterals(records) {
+// @comment -- "The literals the shell's fast path looks for before starting bravos on a shell call, one set for each path glob of an adopted record but SDR-0. The quick check reads the whole payload, the folder the agent works in included, and a command may spell a covered path from anywhere (config.ts from src/, ../tallybook/src/config.ts from apps/pacer), so each literal is a part every spelling keeps: a glob that names one file gives its file name (src/config.ts: config.ts); a folder glob gives the name of one of its folders, followed by a slash, a quote or a backslash (src/orders/**: orders followed by a slash, by a double quote or by a backslash), since a path into the folder names it and a working folder inside it ends with it or passes through it; a glob with neither gives the longest run of its file name (**/*.sql: .sql). Of a glob's folders the one chosen is not a folder of the project's own path, which every working folder in it would name, then the longest. A glob with no literal at all writes an empty line, which makes every command go to bravos: the safe side. The guard itself still decides, so a literal that also matches an unrelated file only starts bravos. Written under the git directory, never committed."
+const WILD = /[*?[\]{}]/;
+function globLiterals(glob, own) {
+  // Alternatives ({a,b}) are wildcards here: neither need be named.
+  const segs = String(glob).replace(/\{[^}]*\}/g, '*').replace(/^(?:\.?\/)+/, '').split('/');
+  const last = segs.pop() ?? '';
+  if (last && !WILD.test(last)) return [last];
+  // A ** inside the file name crosses folders: only what follows the last one is sure to be in the file name.
+  const tail = last.includes('**') ? last.slice(last.lastIndexOf('**') + 2) : last;
+  const run = tail.split(/[*?[\]]+/).sort((a, b) => b.length - a.length)[0] ?? '';
+  const folders = segs.filter((s) => s && s !== '.' && s !== '..' && !WILD.test(s)).reverse();
+  const folder = folders.sort((a, b) => Number(own.has(a)) - Number(own.has(b)) || b.length - a.length)[0];
+  if (folder && (!own.has(folder) || !run)) return [`${folder}/`, `${folder}"`, `${folder}\\`];
+  return [run];
+}
+export function fastPathLiterals(records, root) {
+  // The folders of the project's own path, as given and as the system resolves it: every working folder in the project names them.
+  const own = new Set();
+  for (const p of root ? [String(root), (() => { try { return realpathSync(String(root)); } catch { return ''; } })()] : []) for (const s of p.split(/[\\/]/)) if (s) own.add(s);
   const out = new Set();
   for (const r of (records ?? []).filter((x) => x?.state === 'adopted' && !appWide(x))) {
-    for (const g of r.paths ?? []) {
-      const runs = String(g).split(/[*?[\]{}]+/).map((s) => s.replace(/^\/+/, '')).filter((s) => s.replace(/\//g, ''));
-      const best = runs.sort((a, b) => b.length - a.length)[0] ?? '';
-      out.add(best);
-    }
+    for (const g of r.paths ?? []) for (const l of globLiterals(g, own)) out.add(l);
   }
   return [...out].sort();
 }
 export const fastPathFile = (commonDir) => join(commonDir, 'bravos', 'record-paths');
-export function writeFastPath(commonDir, records) {
-  if (!commonDir) return false;
+// @comment -- "Several Bravos projects can share one git directory (projects set up in subfolders of one repository, or the top level and a subfolder). Each project's literals are kept in a file of their own under record-paths.d/, named by a hash of the project's folder, and record-paths, the one file the shell reads, is all of them together: a session in one project never drops the literals another project's records need, so its shell writes still reach bravos. A project with none keeps no file; with none anywhere, record-paths is the one empty line it always was. A part left behind by a project that is gone only sends more commands to bravos: the safe side."
+const partsDir = (commonDir) => join(commonDir, 'bravos', 'record-paths.d');
+const linesOf = (text) => {
+  const l = text.split('\n');
+  return l.slice(0, l.length - (l[l.length - 1] === '' ? 1 : 0));
+};
+const writeAtomic = (file, text) => {
+  try {
+    if (readFileSync(file, 'utf8') === text) return;
+  } catch {
+    /* not written yet */
+  }
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, text, { mode: 0o600 });
+  renameSync(tmp, file);
+};
+// One project's own file name under a shared folder: a hash of its real path, so every hook that names it the same project, however it spells the path, writes the same file.
+export const projectKey = (root) => {
+  let real = String(root);
+  try {
+    // Natively on Windows, as project-root.mjs: git gives the long path and the harness can give a short one (RUNNER~1), and both must find one look.
+    real = process.platform === 'win32' ? realpathSync.native(real) : realpathSync(real);
+  } catch {
+    /* as given */
+  }
+  return createHash('sha256').update(real).digest('hex').slice(0, 24);
+};
+export function writeFastPath(commonDir, records, root) {
+  if (!commonDir || !root) return false;
   try {
     const file = fastPathFile(commonDir);
-    const text = fastPathLiterals(records).join('\n') + '\n';
-    try {
-      if (readFileSync(file, 'utf8') === text) return true;
-    } catch {
-      /* not written yet */
-    }
     mkdirSync(join(commonDir, 'bravos'), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, text, { mode: 0o600 });
-    renameSync(tmp, file);
+    const dir = partsDir(commonDir);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const part = join(dir, projectKey(root));
+    const mine = fastPathLiterals(records, root);
+    if (mine.length) writeAtomic(part, mine.join('\n') + '\n');
+    else rmSync(part, { force: true });
+    const all = new Set();
+    for (const name of readdirSync(dir).filter((n) => /^[0-9a-f]{24}$/.test(n)).sort()) {
+      try {
+        for (const l of linesOf(readFileSync(join(dir, name), 'utf8'))) all.add(l);
+      } catch {
+        /* removed meanwhile */
+      }
+    }
+    writeAtomic(file, [...all].sort().join('\n') + '\n');
     return true;
   } catch {
     return false;
   }
 }
-// @comment -- "The fast path's own test, for the hooks that run in JavaScript (the Claude plugin's entry, opencode, omp): a shell call goes to bravos when it mentions entitle, when no literals are written yet, or when it names one of them. Everything else leaves without starting bravos."
-export function shellNeedsGuard(command, commonDir) {
-  const text = String(command ?? '');
-  if (/entitle/.test(text)) return true;
+// @comment -- "The fast path's own test, for the hooks that run in JavaScript (the Claude plugin's entry, opencode, omp): a shell call goes to bravos when it mentions entitle, when no literals are written yet, or when it or the folder it runs in (quoted, as in a hook's payload) names one of them. Everything else leaves without starting bravos."
+export function shellNeedsGuard(command, commonDir, folder) {
+  if (/entitle/.test(String(command ?? ''))) return true;
+  const text = `${String(command ?? '')}${folder ? `\n${JSON.stringify(String(folder))}` : ''}`;
   let lits;
   try {
     lits = readFileSync(fastPathFile(commonDir), 'utf8').split('\n');
@@ -243,13 +289,13 @@ const hashOf = (abs) => {
 
 // @comment -- "The covered files that differ from HEAD now, each with a hash of its content: git diff --name-only HEAD (staged or not) and the untracked files, under the paths the adopted records name (SDR-0's ** included, since its rules are handed over after an edit too). A clean file is absent, so a change is a new or different hash, or a file that left the list. Bounded; null when git cannot answer."
 // @mitigates #records against #record-guard-bypass using #shell-write-guard -- "after every shell call, the covered files whose content changed since the last look get their enforced rules and record handed to the agent, whatever form the write took"
-// @exposes #records to #record-guard-bypass [low] -- "snapshot() and changedFiles() compare against readWatch()'s last look, so a shell call that changes a covered file and restores it before it ends, or the first shell call in a repository (no last look yet: cards.mjs only records one), is not reported; rated low, below the threat's band, because the change is still in the branch and the pre-PR gate holds a break of an adopted rule whatever tool made it"
+// @exposes #records to #record-guard-bypass [low] -- "snapshot() and changedFiles() compare against readWatch()'s last look, so a shell call that changes a covered file and restores it before it ends, or the first shell call of a session that no session start took a look for (opencode and omp, whose plugins do not run session-start.mjs; firstLook covers the other agents), is not reported; rated low, below the threat's band, because the change is still in the branch and the pre-PR gate holds a break of an adopted rule whatever tool made it"
 // @audit #records -- "the after-call check is a notice by design: the pre-PR gate holds a break of an adopted rule whatever tool made it, which is the control that remains"
 export function snapshot(root, records) {
   const adopted = (records ?? []).filter((r) => r?.state === 'adopted');
   if (!adopted.length) return { files: {} };
   const specs = [...new Set(adopted.flatMap((r) => (r.paths ?? []).map((g) => `:(glob)${g}`)))];
-  const changed = git(root, ['diff', '--no-ext-diff', '--name-only', '-z', 'HEAD', '--', ...specs]) ?? git(root, ['diff', '--no-ext-diff', '--name-only', '-z', '--', ...specs]);
+  const changed = git(root, ['diff', '--no-ext-diff', '--name-only', '--relative', '-z', 'HEAD', '--', ...specs]) ?? git(root, ['diff', '--no-ext-diff', '--name-only', '--relative', '-z', '--', ...specs]);
   const untracked = git(root, ['ls-files', '-o', '--exclude-standard', '-z', '--', ...specs]);
   if (changed === null || untracked === null) return null;
   const files = {};
@@ -265,20 +311,22 @@ export function changedFiles(before, now) {
   const b = now?.files ?? {};
   return [...new Set([...Object.keys(b).filter((f) => a[f] !== b[f]), ...Object.keys(a).filter((f) => !(f in b))])].sort();
 }
-const watchFile = (commonDir) => join(commonDir, 'bravos', 'shell-watch.json');
-export function readWatch(commonDir) {
+// @comment -- "One look per project: projects that share a git directory (a top level and a subfolder, or two subfolders) each keep their own last look under shell-watch.d/, named by a hash of the project's folder, so a look at one project is never compared with another's and every judging project's covered files are checked after a shell call."
+const watchFile = (commonDir, root) => join(commonDir, 'bravos', 'shell-watch.d', `${projectKey(root)}.json`);
+export function readWatch(commonDir, root) {
+  if (!commonDir || !root) return null;
   try {
-    const j = JSON.parse(readFileSync(watchFile(commonDir), 'utf8'));
+    const j = JSON.parse(readFileSync(watchFile(commonDir, root), 'utf8'));
     return j?.schema === 'bravos.shell-watch/v1' && j.files && typeof j.files === 'object' ? { files: j.files } : null;
   } catch {
     return null;
   }
 }
-export function writeWatch(commonDir, snap) {
-  if (!commonDir || !snap) return false;
+export function writeWatch(commonDir, snap, root) {
+  if (!commonDir || !snap || !root) return false;
   try {
-    mkdirSync(join(commonDir, 'bravos'), { recursive: true, mode: 0o700 });
-    const file = watchFile(commonDir);
+    mkdirSync(join(commonDir, 'bravos', 'shell-watch.d'), { recursive: true, mode: 0o700 });
+    const file = watchFile(commonDir, root);
     const tmp = `${file}.tmp-${process.pid}`;
     writeFileSync(tmp, JSON.stringify({ schema: 'bravos.shell-watch/v1', at: new Date().toISOString(), files: snap.files }) + '\n', { mode: 0o600 });
     renameSync(tmp, file);
@@ -286,4 +334,19 @@ export function writeWatch(commonDir, snap) {
   } catch {
     return false;
   }
+}
+// @comment -- "The first look, taken at session start for every judging project that has adopted records and none yet, so the check after the first shell call has something to compare with: a first command whose write the quick check cannot see (a path built from variables) is reported too, and the changes already in the tree when the session starts are in the look, so they are never taken for the agent's. A look that exists is left as it is: another session in the same repository may be running a command whose write its next check has still to report, and a fresh look would hide it. Silent; any failure leaves things as they were."
+export function firstLook(commonDir, roots) {
+  let taken = 0;
+  for (const r of [...new Set(roots ?? [])]) {
+    try {
+      if (readWatch(commonDir, r)) continue;
+      const recs = adoptedRecords(r);
+      if (!recs.length) continue;
+      if (writeWatch(commonDir, snapshot(r, recs), r)) taken++;
+    } catch {
+      /* the after-call check takes it later */
+    }
+  }
+  return taken;
 }

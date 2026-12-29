@@ -1,4 +1,4 @@
-// @comment -- "Claude plugin's directory-compliant record guard entrypoint. Resolve CLAUDE_PROJECT_DIR or cwd to the checkout root (including worktrees); only a .guardlink/records directory enables it. Delegate decisions to bravos hook record-guard and its existing shared library, never duplicate the guard. A missing CLI or any launch failure is a silent no-op. Stdin is passed on byte for byte (read first, for the shell fast path); the child has a 10-second timeout and fixed arguments without a shell."
+// @comment -- "Claude plugin's directory-compliant record guard entrypoint. Look from CLAUDE_PROJECT_DIR or cwd up to the checkout root (including worktrees); only a .guardlink/records directory on the way enables it, so a project set up in a subfolder of its repository is guarded too, and the guard itself decides which projects judge. Delegate decisions to bravos hook record-guard and its existing shared library, never duplicate the guard. A missing CLI or any launch failure is a silent no-op. Stdin is passed on byte for byte (read first, for the shell fast path); the child has a 10-second timeout and fixed arguments without a shell."
 // @flows #records -> #hook-launcher via stdin -- "The original Claude payload goes unchanged to the installed record guard, with fixed argv and no shell interpolation"
 import { spawnSync } from './lib/proc.mjs';
 import { existsSync, realpathSync, statSync } from 'node:fs';
@@ -10,17 +10,28 @@ import { preferBravosTools } from './lib/bravos-tools.mjs';
 preferBravosTools();
 
 try {
+  // The nearest folder from the project up to the checkout's top level (a worktree's .git file included) that keeps records: a project set up in a subfolder of its repository keeps its own; outside git, the project folder alone.
   const start = realpathSync(process.env.CLAUDE_PROJECT_DIR || process.cwd());
-  let root = start;
-  while (!existsSync(join(root, '.git'))) {
-    const parent = dirname(root);
-    if (parent === root) {
-      root = start;
+  const folders = [];
+  for (let dir = start; ; ) {
+    folders.push(dir);
+    if (existsSync(join(dir, '.git'))) break;
+    const parent = dirname(dir);
+    if (parent === dir) {
+      folders.splice(0, folders.length, start);
       break;
     }
-    root = parent;
+    dir = parent;
   }
-  if (statSync(join(root, '.guardlink', 'records')).isDirectory()) {
+  const keeps = (dir) => {
+    try {
+      return statSync(join(dir, '.guardlink', 'records')).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const root = folders.find(keeps);
+  if (root) {
     let raw = '';
     try {
       raw = readFileSync(0, 'utf8');

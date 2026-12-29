@@ -77,7 +77,8 @@ export const acceptedLine = (a) => `entitlement ${a.id} accepted on this branch 
 export function explainAt(root, baseRef, violations, run = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 * 1024 })) {
   const reader = treeReader(root);
   const branch = ledgerProposals(reader.read(PROPOSALS_FILE));
-  const shown = run(['show', `${baseRef}:${PROPOSALS_FILE}`]);
+  // <rev>:./<path>: read from the folder git runs in, the project's, as git-paths.mjs atRev (this script imports only node: built-ins).
+  const shown = run(['show', `${baseRef}:./${PROPOSALS_FILE}`]);
   const base = shown?.status === 0 ? ledgerProposals(shown.stdout) : [];
   if (branch === null || base === null) return { accepted: [], remaining: violations, notes: [`${PROPOSALS_FILE} does not parse${branch === null ? ' on this branch' : ' on the base branch'}, so no @entitles is explained`] };
   return explainEntitles({ violations, branch, base, read: (f) => reader.read(f) });

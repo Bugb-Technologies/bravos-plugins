@@ -3,6 +3,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { gitTopOf, projectRootFrom } from './project-root.mjs';
 
 export const PRESENCE_SCHEMA = 'bravos.presence/v1';
 /** The agents a presence file may name; anything else is written as other. Matches the desktop app's list. */
@@ -30,12 +31,12 @@ export function hookHarness(argv, env, payload) {
 
 export const sessionsDir = (root) => join(root, '.bravos', 'watch', 'sessions');
 
-/** The repository a folder is in: the nearest folder up holding .git (a folder, or a worktree's file), without starting git. */
+/** The project a folder is in: the nearest Bravos project at or above it, up to its git top level (a project set up in a subfolder, apps/web, keeps its own sessions and jobs); else the git top level, found without starting git. */
 export function findRepoRoot(start) {
   if (typeof start !== 'string' || !start) return null;
   let dir = resolve(start);
   for (let i = 0; i < 64; i++) {
-    if (existsSync(join(dir, '.git'))) return dir;
+    if (existsSync(join(dir, '.git'))) return projectRootFrom(start) ?? dir;
     const up = dirname(dir);
     if (up === dir) break;
     dir = up;
@@ -47,11 +48,13 @@ export function findRepoRoot(start) {
 /** The branch checked out in root, read from git's HEAD file without starting git; null when detached or unknown. */
 export function readBranch(root) {
   try {
-    let gitDir = join(root, '.git');
+    // A project set up in a subfolder reads the checkout's .git, at its git top level.
+    const top = gitTopOf(root) ?? root;
+    let gitDir = join(top, '.git');
     if (statSync(gitDir).isFile()) {
       const m = /^gitdir:\s*(.+)\s*$/m.exec(readFileSync(gitDir, 'utf8'));
       if (!m) return null;
-      gitDir = isAbsolute(m[1]) ? m[1] : join(root, m[1]);
+      gitDir = isAbsolute(m[1]) ? m[1] : join(top, m[1]);
     }
     const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim();
     const ref = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
