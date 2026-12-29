@@ -14,7 +14,7 @@ import { THEMES } from './palette.mjs';
 import { can, integration, skillRef } from './integrations.mjs';
 import { commitsLine, commonDirFrom, readHandoff, readPrefs } from './prefs.mjs';
 import { cliVersion, newer, readUpdate, updateLine } from './update-check.mjs';
-import { cxgPathLine, findTool } from './tool-path.mjs';
+import { cxgPathLine, findTool, UPKEEP_AGREED } from './tool-path.mjs';
 import { folderStateDir } from './plain-files.mjs';
 import { definitionsWording, wordingLine } from './wording.mjs';
 import { readProving } from './proving.mjs';
@@ -26,6 +26,7 @@ import { readLicenceNote, refreshIfDue } from './refresh.mjs';
 import { gitStaleness, staleLine, staleness, strandedBranches, strandedLine } from './resync.mjs';
 import { readSast, sastAvailable, sastLine, sastQueue } from './sast.mjs';
 import { findingStates, readLedger, stateLine } from './finding-state.mjs';
+import { scopeConfirmed, scopeDocument } from './ledger-confirmed.mjs';
 import { hooksLocked, readSetup, setupLine, TRIAL } from './setup.mjs';
 import { memberCounts, readWorkspace, workspaceLines } from './workspace.mjs';
 
@@ -33,9 +34,10 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 const MAX_LINES = 40;
 const MAX_DEGRADED = 3;
 
-const NEXT_CLAUDE = 'Next: /bravos for the next step · /bravos-annotate to extend coverage · /bravos-ship before a PR';
+// The skills' names are for the agent: it runs them. Said to the person after ordinary work, they read as homework.
+const NEXT_CLAUDE = 'Skills for you to run, not to list to the person: /bravos for the next step · /bravos-annotate to extend coverage · /bravos-ship before a PR';
 const NEXT_OTHER =
-  'Next: run the bravos skill for the next step · bravos-annotate to extend coverage · bravos-ship before a PR';
+  'Skills for you to run, not to list to the person: bravos for the next step · bravos-annotate to extend coverage · bravos-ship before a PR';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -146,7 +148,7 @@ export function readByDesign(root, guardlink) {
     if (!first.length) return [];
     // Only with by-design items: the ledger says whether each guard was shown to hold, which decides what to test next.
     const led = runJson('guardlink', ['hypothesis', 'list', '--json'], { cwd: root });
-    return led.ok && Array.isArray(led.json?.records) ? byDesignItems(root, list, led.json.records).items : first;
+    return led.ok && Array.isArray(led.json?.records) ? byDesignItems(root, list, scopeConfirmed(led.json.records)).items : first;
   } catch {
     return [];
   }
@@ -369,25 +371,29 @@ function backgroundPassLine(i, testing = true) {
   return `Background pass: ${start}. It works through at most ${PASS_ITEMS} items, in this order: ${order.join('; then ')}. Tests go only to this machine's own app on 127.0.0.1, localhost or [::1], without asking, through Bravos's default loopback grant; a destructive test, or one that writes where the app's configuration reaches off this machine, never goes to the running app but to a throwaway copy Bravos starts, checks and removes (bravos hook replay run-copy <kit>); nothing else without the person's recorded choice. If the app will not start, the item is "could not test" with the exact reason, and the pass moves on. It never edits the person's code; ${commits}. When it ends, one line: "Background: tested N. C confirmed, R not exploitable, X could not test." Each confirmed critical or high is said at once.${notice} The person switches this off with bravos prefs set background off --by "<their name>" (--global for every repository).`;
 }
 
-// @comment -- "The coaching block the briefing gives the agent in every harness: the Setup line (score and next unlock with its command) and, unless BRAVOS_COACH=off, a few rules for guiding a person who is not a power user — step up rather than stay silent: every security-relevant reply ends with one concrete next step, a question about issues builds and opens the dashboard, each reminder once per topic per session, plain words first, never lecture; shrinks to one rule once most of setup is on."
+// @comment -- "The coaching block the briefing gives the agent in every harness: the Setup line (score and next unlock with its command) and, unless BRAVOS_COACH=off, how to work beside a person who only wants to code: do Bravos's part without being told, end a reply about their work with their work, and speak up unasked only for a confirmed threat, a broken decision, an open hole in the change just made, or something only they can decide or do. A next step comes in plain words, and only when they asked about security, setup or what to do next. One short rule once most of setup is on."
 function coachLines(i) {
   if (!i.root || i.guardlink === 'missing') return [];
   const s = readSetup(i.root, i, i.harness);
   const out = [setupLine(s)];
   if (i.env?.BRAVOS_COACH === 'off' || process.env.BRAVOS_COACH === 'off') return out;
   const k = (n) => (SKILL_SIGIL[i.harness] ? `${SKILL_SIGIL[i.harness]}${n}` : n);
+  // The ship check is on the Team plan; what a plan, a choice or an authorization holds back, the skills themselves say.
+  const own = `after you edit security-relevant code, record what it exposes (${k('bravos-annotate')}); after a fix, recheck it (${k('bravos-recheck')})${i.licence?.licensed === false ? '' : `; before a PR, the ship check (${k('bravos-ship')})`}`;
+  const quiet = 'End a reply about their work with their work: no Bravos command, skill name, coverage number, list of next steps or setup suggestion, and no account of the annotations, reports or checks you did for Bravos. Speak up about Bravos unasked only for these, each once, in one or two plain sentences: a confirmed threat; a change that goes against a security decision; a hole in the code just written that is still open; something only they can decide or do.';
   if (s.done > 7) {
-    out.push(`How to help: step up, never stay silent — end every security-relevant reply with one concrete next step in one plain line (annotate after security edits, confirm untested exposures with ${k('bravos-prove')}, ${k('bravos-ship')} before a PR, ${k('bravos-recheck')} after a fix); once per topic per session, never nag.`);
+    out.push(`How to help: Bravos is your work, not theirs. Do it without being asked: ${own}. ${quiet}`);
     return out;
   }
   out.push(
-    'How to help this person (step up, never stay silent, never lecture; one reminder per topic per session):',
-    `- In your first reply, if setup is under 5 or intent is none, offer once in plain words three starts that fit this repo, in setup order (${i.licence?.licensed === false ? 'on the Free plan: learn what the app intends, annotate the uncovered files, prove the top threats; never lead with a Team-plan step' : 'build the code graph first if it is off, then learn what the app intends, annotate the uncovered files, run SAST, prove the top threats; or check this branch before a PR'}) and \`bravos guide\` for more; then follow their lead.`,
-    `- End every security-relevant reply with one concrete next step, said as a recommendation: after you edit security-relevant code, record what it exposes (${k('bravos-annotate')}); with untested exposures, confirm the top three (${k('bravos-prove')}, or ${k('bravos-env')} first when no target is recorded); before a PR, the ship check (${k('bravos-ship')}); after a fix, a recheck (${k('bravos-recheck')}). When they ask about issues, threats or vulnerabilities, build the dashboard while you answer, without waiting on it (\`bravos dashboard\`: it opens in their browser the first time this session, then \`--no-open\` with the path).`,
+    'How to help this person (they are here to code; Bravos is your work, not theirs):',
+    `- Do Bravos's part without being asked: ${own}. ${quiet}`,
+    `- When they ask about security, setup or what to do next, answer, then give one next step in plain words as something you will do on their yes ("Shall I test the top three?"), not a command to type: with untested exposures, confirm the top three (${k('bravos-prove')}, or ${k('bravos-env')} first when no target is recorded). A line above that says to offer something waits for such a message too, unless it says in your first reply.`,
+    `- When they ask where to start, offer in plain words three starts that fit this repo, in setup order (${i.licence?.licensed === false ? 'on the Free plan: learn what the app intends, annotate the uncovered files, prove the top threats; never lead with a Team-plan step' : 'build the code graph first if it is off, then learn what the app intends, annotate the uncovered files, run SAST, prove the top threats; or check this branch before a PR'}) and \`bravos guide\` for more; then follow their lead.`,
+    '- When they ask about issues, threats or vulnerabilities, build the dashboard while you answer, without waiting on it (`bravos dashboard`: it opens in their browser the first time this session, then `--no-open` with the path; rebuilt from the code each time, so never open a saved copy instead). When they want to follow along live, `bravos watch` in a second terminal pane shows it (free, read-only).',
     // A standing answer is the briefing's Commits line; with none, ask once and (unless they chose to be asked each time) record it so no later session asks.
     ...(commitsLine(i.prefs) ? [] : [`- Commits are the person's call: before the first commit of a session ask once (commit now, or leave the files for them to review), even where a skill says to commit; skip the question only when they already asked for commits (a campaign, a schedule).${i.prefs?.commits?.value === 'ask' ? '' : ' Then ask whether that is their answer from now on, and if so record it with `bravos prefs set commits commit|leave --by "<their name>"`: their answer and their name, never yours.'}`]),
-    '- When a request would go better with the next unlock above, say what it would add, once. Plain words first, skill name second. Never send test traffic without the authorization bravos-env asks for.',
-    '- Once, when it helps them follow along, mention that `bravos watch` in a second terminal pane shows this live as you work (free, read-only), and that `bravos dashboard` opens the findings as one page in their browser (rebuilt from the code each time; never open a saved copy instead).',
+    '- Never send test traffic without the authorization bravos-env asks for.',
   );
   return out;
 }
@@ -491,8 +497,8 @@ export function buildBriefing(inputs) {
   if (proving) tail.push(proving);
   if (i.shadow) {
     tail.push(i.shadow.userNewer
-      ? `Note: this repo's bravos (${i.shadow.repo}) is behind the person's user-level copy (${i.shadow.user}), which Claude Code uses; suggest they run bravos setup in this repo from their own terminal`
-      : `Note: the person's user-level bravos skills (~/.claude/skills, ${i.shadow.user}) are used instead of this repo's (${i.shadow.repo}); tell them to run bravos setup --global from their own terminal, then start a new session`);
+      ? `Note: this repo's bravos (${i.shadow.repo}) is behind the person's user-level copy (${i.shadow.user}), which Claude Code uses; bring it up only when they ask about Bravos: they run bravos setup in this repo from their own terminal`
+      : `Note: the person's user-level bravos skills (~/.claude/skills, ${i.shadow.user}) are used instead of this repo's (${i.shadow.repo}); the startup card already tells them how to fix it, so bring it up only when they ask about Bravos: they run bravos setup --global in their own terminal, then start a new session`);
   }
   const upkeep = upkeepLine(i.upkeep);
   if (upkeep) tail.push(upkeep);
@@ -521,7 +527,7 @@ export function buildBriefing(inputs) {
   else if (i.codegraph === 'not-built') tail.push('Code graph: none for this commit — bravos keys a graph to the commit it was built at, so a new commit needs a rebuild: bravos graph build . --scip no-exec (bravos-codegraph; no tokens, a few minutes). Until then skills trace routes by reading.');
   else if (i.codegraph === 'diverged') tail.push('Code graph: diverged — rebuild with codegraph-build --scip no-exec');
   else if (i.codegraph === 'locked') tail.push('Code graph: on the Team plan (see Plan above) — skills trace routes by reading until then');
-  else if (i.codegraph === 'unavailable') tail.push('Code graph: unavailable — skills trace routes by reading; when the person asks, set it up yourself (bravos-codegraph step 1: bravos setup with their go-ahead, then bravos graph build .)');
+  else if (i.codegraph === 'unavailable') tail.push('Code graph: unavailable — skills trace routes by reading; when the person asks, set it up yourself (bravos-codegraph step 2: bravos setup with their go-ahead, then bravos graph build .)');
   if (i.sast && typeof i.sast === 'object') tail.push(sastLine(i.sast.summary, i.sast.available));
   if (i.sast?.states) tail.push(i.sast.states);
   const dash = dashboardLine(i.dashboard, i.now);
@@ -707,10 +713,10 @@ export function upkeepLine(u) {
     const out = [];
     if (behind.length) out.push(`${behind.join(' and ')} ${behind.length === 1 && !files ? 'is' : 'are'} behind the installed bravos: run \`bravos setup\` now without asking. With no terminal it asks nothing: it brings Bravos's own files and signed bundles up to date, and installs or upgrades the tools Bravos needs (GuardLink, and bravos-cxg from its checksum-verified release, with its browser parts) under ~/.bravos/tools; include what it changes in your next commit of Bravos's files`);
     if (newer) out.push(`this repository's Bravos files${repo ? ` (${repo})` : ''} are newer than the installed bravos (${cli}): bravos setup will leave them alone; tell the person once to update with npm install -g @bugb-technologies/bravos@latest`);
-    return out.length ? `Upkeep: ${out.join('; ')}.` : null;
+    return out.length ? `Upkeep: ${out.join('; ')}.${behind.length ? ` ${UPKEEP_AGREED}` : ''}` : null;
   }
   if (bundles.length) parts.push(`the ${bundles.map((b) => `${b.id} bundle (${b.staged} → ${b.pinned})`).join(' and ')} on this machine ${bundles.length === 1 ? 'is' : 'are'} older than this bravos pins: run \`bravos setup\` now without asking (it fetches Bravos's own signed bundles and nothing else)`);
-  return parts.length ? `Upkeep: ${parts.join('; ')}.` : null;
+  return parts.length ? `Upkeep: ${parts.join('; ')}.${parts.some((x) => x.includes('now without asking')) ? ` ${UPKEEP_AGREED}` : ''}` : null;
 }
 
 export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, harness = null, glTimeoutMs = null } = {}) {
@@ -791,7 +797,8 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
       errors.push(r.error.replace(/^guardlink/, `guardlink ${label}`));
       return null;
     };
-    const states = gl[3]?.r?.ok ? gl[3].r.json?.summary : null;
+    // The counts as every surface reads them: a claim confirmed only by an @confirmed line in another file is untested (ledger-confirmed.mjs).
+    const states = gl[3]?.r?.ok ? scopeDocument(gl[3].r.json)?.summary : null;
     guardlink = { ci: val(gl[0]), next: val(gl[1]), tickets: val(gl[2]), unannotated: null, states: states && typeof states === 'object' ? states : null };
   }
 
@@ -851,7 +858,7 @@ export async function collect(root, env, { deadlineMs = 20000, nextCount = 3, ha
       try {
         if (!sastAvailable(env).ok) return null;
         const q = sastQueue(root);
-        return q ? { new: q.new.length, secrets: q.new.filter((x) => x.kind === 'secret').length, notReached: q.notReached.length } : null;
+        return q ? { new: q.new.length, secrets: q.new.filter((x) => x.kind === 'secret').length, notReached: q.notReached.length, packagesToUpdate: q.packagesToUpdate?.length ?? 0 } : null;
       } catch {
         return null;
       }

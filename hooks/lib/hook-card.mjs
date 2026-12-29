@@ -1,6 +1,6 @@
-// @comment -- "The one look every Bravos hook message shares: a short card the person reads first (a titled top rule naming the hook and what it is doing, why they see it in plain words, a few labelled facts, what happens next, a bottom rule), then the details for the agent. Top and bottom rules only, no side borders, so it reads the same in a monospace terminal and in a desktop app's proportional font. Drawn plain everywhere, or in BugB colour where the person reads it in Claude Code's terminal CLI, which draws a hook's systemMessage with its ANSI colours. Colour codes never go into text the agent reads. Pure, dependency-free."
+// @comment -- "The one look every Bravos hook message shares: a short card the person reads first (a titled top rule naming the hook and what it is doing, why they see it in plain words, a few labelled facts, what happens next, a bottom rule), then the details for the agent. Top and bottom rules only, no side borders, so it reads the same in a monospace terminal and in a desktop app's proportional font. Drawn plain everywhere, or in Bugb colour where the person reads it in Claude Code's terminal CLI, which draws a hook's systemMessage with its ANSI colours. Colour codes never go into text the agent reads. Pure, dependency-free."
 
-// BugB brand colours: green for the name, counts and bullets, steel for the rules.
+// Bugb brand colours: green for the name, counts and bullets, steel for the rules.
 const GREEN = '#33d49d';
 const STEEL = '#55899e';
 const ALERT = '#ea1d1d';

@@ -1,12 +1,14 @@
 // @comment -- "Security decision records: one Markdown document per module or feature under .guardlink/records/ (SDR-n-<module>.md), written by people, saying what was decided for that module, the rules that follow, why, and what looks like a bug but is not. A record binds agents only once a named person adopted it; each adoption (.guardlink/records-answers/<name>.json) carries the fingerprint of the text adopted, so a record changed afterwards reads as changed, not adopted. This one file holds the format, the fingerprint, the rule that turns adoptions into states, which record covers a file, and the check. It imports only small libraries beside it (repo-files, secrets, draft-check, kinds), so the CLI, the briefing and later the hooks and the gate all read records the same way."
 import { spawnSync } from './proc.mjs';
-import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { globMatch, oneLine, sha, treeReader, validGlob } from './repo-files.mjs';
 import { an, scanPaths, scanSecrets } from './secrets.mjs';
 import { draftProblems } from './draft-check.mjs';
 import { KIND_IDS, parseKinds, suggestKinds } from './kinds.mjs';
+import { atRev, zNames } from './git-paths.mjs';
+import { capCommands, command, logLine, md, renderSummary, reportTo } from './ci-report.mjs';
 
 export const RECORDS_DIR = '.guardlink/records';
 export const ANSWERS_DIR = '.guardlink/records-answers';
@@ -362,7 +364,7 @@ export function approvalContext(root, base = null) {
 }
 
 /** A file as the default branch holds it, or null when it is not there. */
-export const onDefault = (ctx, file) => (ctx ? git(ctx.root, ['show', `${ctx.ref}:${file}`]) : null);
+export const onDefault = (ctx, file) => (ctx ? git(ctx.root, ['show', atRev(ctx.ref, file)]) : null);
 
 // @comment -- "Why records cannot be compared with an approved version here, in one line, or null when they can: not a git repository, no remote at all (approval is by typed name only; a GitHub remote enables code-owner approval), no origin default branch (origin/HEAD unset), or one this clone cannot read. Then a branch's edit to a record is judged by typed-name adoptions only, as before."
 export function approvalUnavailable(root) {
@@ -381,7 +383,7 @@ export function approvalUnavailable(root) {
 function defaultRecords(ctx) {
   const out = new Map();
   if (!ctx) return out;
-  const names = git(ctx.root, ['ls-tree', '--name-only', `${ctx.ref}:${RECORDS_DIR}`]);
+  const names = git(ctx.root, ['ls-tree', '--name-only', atRev(ctx.ref, RECORDS_DIR)]);
   for (const name of String(names ?? '').split('\n').map((x) => x.trim()).filter((n) => n.endsWith('.md') && n !== 'README.md').slice(0, MAX_RECORDS)) {
     const file = `${RECORDS_DIR}/${name}`;
     const text = onDefault(ctx, file);
@@ -397,7 +399,7 @@ function adoptedVersion(root, file, adoptions) {
   if (!root || !adoptions.length) return null;
   const shas = String(git(root, ['log', '-n', '50', '--format=%H', '--', file]) ?? '').split('\n').filter((x) => /^[0-9a-f]{40}$/.test(x));
   for (const c of shas) {
-    const text = git(root, ['show', `${c}:${file}`]);
+    const text = git(root, ['show', atRev(c, file)]);
     if (text === null) continue;
     const parsed = parseRecord(text, file);
     if (parsed.problems.length) continue;
@@ -810,25 +812,69 @@ export async function verifyGithub({ root, env = process.env, fetch: f = globalT
   for (const r of items) {
     const owners = ownersFor(codeowners, r.file);
     if (pr !== null && (changed ? changed.includes(r.file) : false)) {
-      out.push({ id: r.id, file: r.file, scope: 'this pull request', ...(await judge(owners, pr)) });
+      out.push({ id: r.id, file: r.file, scope: 'this pull request', owners, ...(await judge(owners, pr)) });
       continue;
     }
     const c = await get(`/repos/${repo}/commits?path=${encodeURIComponent(r.file)}&sha=${encodeURIComponent(base)}&per_page=1`);
     const sha = Array.isArray(c.json) ? c.json[0]?.sha : null;
     if (!sha) {
-      out.push({ id: r.id, file: r.file, scope: base, verdict: 'unknown', text: `its history on ${base} could not be read` });
+      out.push({ id: r.id, file: r.file, scope: base, owners, verdict: 'unknown', text: `its history on ${base} could not be read` });
       continue;
     }
     const p = await get(`/repos/${repo}/commits/${sha}/pulls`);
     const merged = Array.isArray(p.json) ? p.json.find((x) => x?.merged_at && Number.isInteger(x.number)) : null;
-    if (!merged) out.push({ id: r.id, file: r.file, scope: base, verdict: 'missing', text: `its last change on ${base} (${sha.slice(0, 7)}) came without a merged pull request` });
-    else out.push({ id: r.id, file: r.file, scope: base, ...(await judge(owners, merged.number)) });
+    if (!merged) out.push({ id: r.id, file: r.file, scope: base, owners, verdict: 'missing', text: `its last change on ${base} (${sha.slice(0, 7)}) came without a merged pull request` });
+    else out.push({ id: r.id, file: r.file, scope: base, owners, ...(await judge(owners, merged.number)) });
   }
   const lines = out.length ? out.map((x) => `${x.verdict === 'approved' ? '✓' : x.verdict === 'unknown' ? '?' : '✗'} ${x.id} (${x.scope}): ${x.text}`) : ['records verify-github: no records here'];
   return { ok: out.every((x) => x.verdict === 'approved'), lines, records: out };
 }
 
-// @comment -- "The command-line entry for CI: verify-github prints one line per record and, in GitHub Actions, the same as a step summary and a warning per record no code owner approved. It always exits 0 unless used wrongly: it reports, and branch protection is what holds a pull request."
+const CHECK = 'Bravos decision records';
+// @comment -- "What a pull request's reviewer reads about record approvals, from verifyGithub's result: a warning on each record this pull request adds or changes that no code owner has approved yet (or whose approval could not be read), with whom to ask; the older records' gaps (last changed on the base branch without a code owner's approval) as one count, folded in the summary, and never one warning each, since this pull request did not cause them and cannot fix them. When the files this pull request changes could not be read, it says so once and judges no record. It never blocks: branch protection is what makes a pull request wait."
+export function approvalReport(r, { unreadable = false, base = 'the base branch' } = {}) {
+  const out = { commands: [], actions: [], checked: [], skipped: [], details: [], closing: '' };
+  if (unreadable) {
+    const why = 'Which files this pull request changes could not be read, so whether a code owner approved each decision record it changes was not checked';
+    out.skipped.push(why);
+    out.commands.push(command('warning', { title: CHECK }, `${why}. Ask a code owner to review any record this pull request changes.`));
+    out.closing = `${CHECK}: not checked. ${why}.`;
+    return out;
+  }
+  if (!r.ok && !r.records.length) {
+    out.skipped.push(oneLine(r.lines[0] ?? 'nothing was checked', 300));
+    out.closing = `${CHECK}: not checked. ${oneLine(r.lines[0] ?? '', 300)}`;
+    return out;
+  }
+  const here = r.records.filter((x) => x.scope === 'this pull request');
+  const older = r.records.filter((x) => x.scope !== 'this pull request');
+  for (const x of here) {
+    if (x.verdict === 'approved') continue;
+    const owners = (x.owners ?? []).join(', ');
+    const what = x.verdict === 'no-owner'
+      ? `${x.id} changes in this pull request, and no CODEOWNERS line names who must approve it`
+      : x.verdict === 'unknown'
+        ? `${x.id} changes in this pull request, and whether a code owner approved it could not be read (${oneLine(x.text, 200)})`
+        : `${x.id} changes in this pull request, and no code owner has approved it yet`;
+    const todo = x.verdict === 'no-owner' ? 'Add a CODEOWNERS line for the decision records, then ask that owner to review this pull request.' : `Ask ${owners || 'a code owner'} to review and approve this pull request. Branch protection decides whether it can merge first.`;
+    out.actions.push({ severity: null, what, file: x.file, line: null, todo, blocks: false });
+    out.commands.push(command('warning', { file: x.file, title: CHECK }, `${what}. ${todo}`));
+  }
+  const approvedHere = here.filter((x) => x.verdict === 'approved').length;
+  const gaps = older.filter((x) => x.verdict !== 'approved');
+  out.checked.push(`decision records: ${here.length ? `${here.length} changed here${approvedHere ? ` (${approvedHere} approved by a code owner)` : ''}, ` : 'none changed here, '}${older.length} older ${older.length === 1 ? 'one' : 'ones'} read`);
+  if (gaps.length) {
+    const body = gaps.map((x) => `- ${md(x.id, 20)}: ${md(x.text, 300)}`).join('\n');
+    out.details.push({ title: `${gaps.length} older decision record${gaps.length === 1 ? ' was' : 's were'} last changed on ${base} without a code owner's approval (not caused by this pull request)`, body });
+  }
+  const pending = out.actions.length;
+  out.closing = `${CHECK}: ${pending ? `${pending} changed record${pending === 1 ? '' : 's'} without a code owner's approval yet` : here.length ? 'every record this pull request changes is approved by a code owner' : 'this pull request changes no decision record'}${gaps.length ? `; ${gaps.length} older record${gaps.length === 1 ? '' : 's'} without one, counted in the summary` : ''}.`;
+  return out;
+}
+
+// @exposes #records to #workflow-command-injection [medium] cwe:CWE-77 -- "A record's file name or rule text could add its own command to the CI log. Technical: the verify-github and rule-names commands write record file names from approvalReport(), rule text from ruleListLine() and changed file names from zNames(diff) to process.stdout, which the runner parses as GitHub workflow commands"
+// @mitigates #records against #workflow-command-injection using #workflow-command-escaping -- "each annotation is built by ci-report.mjs command() (escapeData for the message, escapeProperty for file and title); log lines go through logLine(), which drops control characters and splits every double colon and ##[; summary text goes through renderSummary's md()"
+// @comment -- "The command-line entry for CI: verify-github prints one line per record in a folded group of the log, then the warnings approvalReport gives and a closing line; the summary gets approvalReport's rows and counts, through the job's report folder (BRAVOS_REPORT_DIR) or, without one, as a section of its own. It always exits 0 unless used wrongly: it reports, and branch protection is what holds a pull request."
 const isMain = (() => {
   try {
     return !!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
@@ -844,7 +890,8 @@ if (isMain) {
     const root = git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() || process.cwd();
     const baseSha = String(process.env.BASE_SHA ?? '');
     const baseRef = process.env.BASE_REF ? `origin/${process.env.BASE_REF}` : null;
-    const diff = /^[0-9a-f]{7,64}$/.test(baseSha) ? git(root, ['diff', '--name-only', `${baseSha}...HEAD`]) : null;
+    // -z: a name git would quote (non-ASCII, a quote, a backslash) comes back as it is, so the rule over it is still asked for.
+    const diff = /^[0-9a-f]{7,64}$/.test(baseSha) ? git(root, ['diff', '--name-only', '-z', `${baseSha}...HEAD`]) : null;
     if (diff === null) {
       process.stdout.write('records rule-names: no base commit to compare with; rules were not checked\n');
       process.exit(0);
@@ -853,15 +900,23 @@ if (isMain) {
     try {
       check = checkRecords(treeReader(root), { root, approval: approvalContext(root, baseRef) });
     } catch (e) {
-      process.stdout.write(`records rule-names: the records could not be read (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}); rules were not checked\n`);
+      process.stdout.write(`${logLine(`records rule-names: the records could not be read (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}); rules were not checked`)}\n`);
       process.exit(0);
     }
-    const list = rulesToName(check.adopted, diff.split('\n').map((l) => l.trim()).filter(Boolean));
+    const list = rulesToName(check.adopted, zNames(diff));
     const missing = unnamedRules(process.env.PR_BODY ?? '', list);
     if (!list.length) process.stdout.write('records rule-names: this PR changes no code an enforced record rule covers\n');
     else if (!missing.length) process.stdout.write(`records rule-names: the PR body names each of the ${list.length} enforced rule(s) covering the code it changes\n`);
     else {
-      process.stdout.write(`::error::This PR changes code that enforced security decision rules cover. Name each in the PR body with a short line (${RULE_LINE_FORMAT}):\n${missing.map(ruleListLine).join('\n')}\n`);
+      // The list as the hook prints it, in the log; one error per rule on its first file (GitHub shows ten), and one row each in the summary.
+      process.stdout.write(`records rule-names: this pull request changes code that enforced security decision rules cover, and its description does not name ${missing.length === 1 ? 'it' : `${missing.length} of them`}. Name each in the PR body with a short line (${RULE_LINE_FORMAT}):\n${missing.map((x) => logLine(ruleListLine(x))).join('\n')}\n`);
+      const said = (x) => `This pull request changes ${x.files[0]}${x.files.length + x.more > 1 ? ` and ${x.files.length + x.more - 1} more` : ''}, which ${x.record} ${x.rule} covers ("${x.text}"), and its description does not name the rule.`;
+      const todo = `Add a line for it to the pull request description (${RULE_LINE_FORMAT}), or change the code so the rule no longer covers it.`;
+      const { shown, hidden } = capCommands(missing.map((x) => command('error', { file: x.files[0], title: CHECK }, `${said(x)} ${todo}`)));
+      process.stdout.write(shown.map((l) => `${l}\n`).join(''));
+      const report = reportTo(process.env.BRAVOS_REPORT_DIR);
+      if (report.on) for (const x of missing) report.action({ severity: null, what: `${x.record} ${x.rule} covers code this pull request changes, and the description does not name it: ${x.text}`, file: x.files[0], line: null, todo, blocks: true });
+      else if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, renderSummary({ check: CHECK, state: 'blocked', headline: 'Enforced decision rules cover code this pull request changes, and its description does not name them.', actions: missing.map((x) => ({ severity: null, what: `${x.record} ${x.rule}: ${x.text}`, file: x.files[0], line: null, todo, blocks: true })), hidden }));
       process.exit(1);
     }
     process.exit(0);
@@ -872,16 +927,28 @@ if (isMain) {
   }
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() || process.cwd();
   const base = process.env.GITHUB_BASE_REF;
-  const changed = base ? (git(root, ['diff', '--name-only', `origin/${base}...HEAD`]) ?? '').split('\n').map((l) => l.trim()).filter(Boolean) : [];
-  const r = await verifyGithub({ root, changed });
-  process.stdout.write(r.lines.join('\n') + '\n');
-  for (const x of r.records) if (x.verdict !== 'approved') process.stdout.write(`::warning file=${x.file}::${x.id}: ${x.text}\n`);
-  if (process.env.GITHUB_STEP_SUMMARY) {
+  // The files this pull request changes: unreadable is said once, and no record is judged as if it were unchanged.
+  const diff = base ? git(root, ['diff', '--name-only', '-z', `origin/${base}...HEAD`]) : '';
+  const unreadable = diff === null;
+  const r = unreadable ? { ok: false, lines: [], records: [] } : await verifyGithub({ root, changed: zNames(diff) });
+  const rep = approvalReport(r, { unreadable, base: base || 'the base branch' });
+  const say = (l) => process.stdout.write(l + '\n');
+  if (r.lines.length) { say('::group::Decision records, one line each'); for (const l of r.lines) say(logLine(l)); say('::endgroup::'); }
+  for (const c of capCommands(rep.commands).shown) say(c);
+  const report = reportTo(process.env.BRAVOS_REPORT_DIR);
+  if (report.on) {
+    for (const a of rep.actions) report.action(a);
+    for (const c of rep.checked) report.line('checked', c);
+    for (const s of rep.skipped) report.line('skipped', s);
+    for (const d of rep.details) report.detail(d.title, d.body);
+  } else if (process.env.GITHUB_STEP_SUMMARY) {
     try {
-      writeFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Security decision records', '', ...r.lines.map((l) => `- ${l}`), ''].join('\n'), { flag: 'a' });
+      const state = rep.skipped.length ? 'nothing' : rep.actions.length ? 'attention' : 'passed';
+      writeFileSync(process.env.GITHUB_STEP_SUMMARY, renderSummary({ check: CHECK, state, headline: rep.closing.replace(`${CHECK}: `, ''), actions: rep.actions, checked: rep.checked, skipped: rep.skipped, details: rep.details }), { flag: 'a' });
     } catch {
       /* no summary */
     }
   }
+  say(rep.closing);
   process.exit(0);
 }

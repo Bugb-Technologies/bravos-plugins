@@ -75,4 +75,4 @@ export function markNotice(commonDir, at = new Date().toISOString()) {
 }
 
 /** The line the person reads once, before the first background test in this folder. */
-export const NOTICE = 'Bravos is testing this project in the background: it starts your app on this machine and sends its tests only to it (127.0.0.1, localhost, [::1]). Nothing leaves this machine. Turn it off with bravos prefs set background off --by "<your name>" (add --global for every repository).';
+export const NOTICE = 'Bravos is testing this project in the background: it starts your app on this machine and sends its tests only to it (127.0.0.1, localhost, [::1]). Its scan sends two things off this machine: your dependencies\' names and versions to osv.dev, and each key it finds to its own provider in one read-only call, to tell a live key from a dead one (set BRAVOS_SECRET_CHECK=off and no key leaves this machine). Turn background testing off with bravos prefs set background off --by "<your name>" (add --global for every repository).';

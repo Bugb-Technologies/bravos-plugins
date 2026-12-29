@@ -1,4 +1,6 @@
 // @comment -- "SessionStart hook entry (--global: the user-level copy, silent where the repo has its own bravos hook or no .guardlink/; --briefing prints only the briefing text, for a skill that runs it by hand): reads the hook payload from stdin (bounded wait, bad input ignored; source, and Antigravity's workspacePaths), awaits collect() (read-only guardlink, git and gh facts under a shared 20 s deadline) and, where autopilot is registered, the session-start snapshot of the working tree (.bravos/watch/turn-base), and prints one JSON envelope: the briefing as additionalContext for the model, plus on a fresh start a banner as systemMessage for the human (brand-coloured; for Codex, which draws it inline with the first prompt, the Bravos card uncoloured; for Gemini, uncoloured). With --harness agy it prints Antigravity's injectSteps instead; with --harness cursor, Cursor's { additional_context }, whose briefing asks the agent to open its first reply with the Bravos card, since Cursor shows a hook's output to nobody but the model; with --harness grok the card for the person, since Grok Build hands its model nothing at session start (the agent runs --briefing itself, as AGENTS.md says). Always exits 0 so a session never fails to start."
+import { judgingProjects, projectRootFrom } from './lib/project-root.mjs';
+import { firstLook } from './lib/shell-writes.mjs';
 import { writeSessionMemory } from './lib/session-memory.mjs';
 import { closeSync, existsSync, openSync, realpathSync } from 'node:fs';
 import { WriteStream } from 'node:tty';
@@ -101,7 +103,9 @@ async function main() {
     // (Grok Build shows the hook's card and gives the briefing to nobody, so its agent runs this too).
     let t;
     try {
-      const root = env.CLAUDE_PROJECT_DIR || process.cwd();
+      // A project set up in a subfolder of its repository is found from any folder inside it.
+      const start = env.CLAUDE_PROJECT_DIR || process.cwd();
+      const root = projectRootFrom(start, env) ?? start;
       const shown = sessionSeen(root, shellSession(env));
       if (audience(env).kind === 'none') {
         t = inviteAllowed(root, gitCommonDir(root, env), env) ? inviteBriefing(inviteCard(root), { shownOnScreen: shown }) : 'Bravos: this repository uses Bravos, but this machine does not have it installed; no security briefing runs here.';
@@ -125,7 +129,9 @@ async function main() {
     const source = typeof payload.source === 'string' ? (Object.hasOwn(SOURCES, payload.source) ? SOURCES[payload.source] : payload.source) : null;
     // Antigravity sends the workspace in the payload; Claude Code sets CLAUDE_PROJECT_DIR; others run in the repo.
     const ws = Array.isArray(payload.workspacePaths) && typeof payload.workspacePaths[0] === 'string' ? payload.workspacePaths[0] : null;
-    const root = env.CLAUDE_PROJECT_DIR || ws || (typeof payload.cwd === 'string' ? payload.cwd : null) || process.cwd();
+    const start = env.CLAUDE_PROJECT_DIR || ws || (typeof payload.cwd === 'string' ? payload.cwd : null) || process.cwd();
+    // @comment -- "The project is the nearest Bravos project from that folder up to its git top level (hooks/lib/project-root.mjs), so a project set up in a subfolder of its repository (apps/web) is briefed from its own .bravos/ and .guardlink/, from any folder inside it; with none, the folder itself, as before."
+    const root = projectRootFrom(start, env) ?? start;
     // User-level hook (bravos setup --global): a repo's own bravos hook wins, and a repo with no
     // threat model gets nothing, so the user hook never doubles the briefing or adds noise.
     if (process.argv.includes('--global') && (existsSync(join(root, '.bravos', 'hooks', 'session-start.mjs')) || !existsSync(join(root, '.guardlink')))) {
@@ -152,6 +158,12 @@ async function main() {
       const card = inviteCard(root);
       const onScreen = mode === 'banner' || mode === 'hook-card';
       emit(harness, onScreen ? { systemMessage: mode === 'banner' ? '\n' + card : card } : {}, inviteBriefing(card, { shownOnScreen: onScreen }));
+    }
+    // @comment -- "The shell write check's first look (hooks/lib/shell-writes.mjs firstLook), for every judging project with adopted records and no look yet, so the check after the first shell call can report a write the quick check let through. Never fails the briefing."
+    try {
+      firstLook(gitCommonDir(root, env), [...judgingProjects([start, root], env), root]);
+    } catch {
+      /* the after-call check takes it later */
     }
     // Where autopilot is on, record what the working tree held at the start, beside the briefing, so its
     // end-of-turn check judges only this session's changes (no autopilot, nothing written).

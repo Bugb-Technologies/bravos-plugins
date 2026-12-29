@@ -64,7 +64,10 @@ export function touchedFiles(root, toolInput) {
 export function changedFiles(root) {
   const r = spawnSync('git', ['status', '--porcelain', '-z', '--untracked-files=all'], { cwd: root, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
   if (r.status !== 0) return [];
-  return r.stdout.split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => p && !p.startsWith('.git/')).slice(0, MAX_FILES);
+  // Status names paths from the git top level; a project set up in a subfolder (apps/web) reads its own files, relative to itself.
+  const at = spawnSync('git', ['rev-parse', '--show-prefix'], { cwd: root, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const prefix = at.status === 0 ? at.stdout.trim() : '';
+  return r.stdout.split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => p && !p.startsWith('.git/') && p.startsWith(prefix)).map((p) => p.slice(prefix.length)).filter(Boolean).slice(0, MAX_FILES);
 }
 
 /** A sidecar under .guardlink/annotations/<source>.gal describes <source>. */
@@ -169,7 +172,7 @@ export function agentLine(cards, { target = false, harness = 'claude' } = {}) {
   const k = (n) => skillName(harness, n);
   const list = cards.map((x) => `${x.severity} ${clean(x.threat, 60)} on ${clean(x.asset, 60)} (${clean(x.file, 120)}${x.line ? `:${x.line}` : ''})`).join('; ');
   const how = target ? `${k('bravos-prove')} on the recorded target` : `${k('bravos-env')} to set up a target (the person types their own authorization), then ${k('bravos-prove')}`;
-  return `Bravos threat card${cards.length === 1 ? '' : 's'} shown to the person: ${list}. In this reply, say in plain words what ${cards.length === 1 ? 'it is' : 'they are'} and recommend confirming ${cards.length === 1 ? 'it' : 'them'} now with ${how}. Only a real test confirms or refutes a threat, and only a named person accepts one: never write @confirmed or @accepts.`;
+  return `Bravos threat card${cards.length === 1 ? '' : 's'} shown to the person: ${list}. In this reply, say in one or two plain sentences what ${cards.length === 1 ? 'it is' : 'they are'} and, unless you are already testing ${cards.length === 1 ? 'it' : 'them'} in the background, offer to test ${cards.length === 1 ? 'it' : 'them'} yourself now, naming no command or skill. On their yes, use ${how}. Only a real test confirms or refutes a threat, and only a named person accepts one: never write @confirmed or @accepts.`;
 }
 
 // @comment -- "The whole decision for one edit: the files it touched (or, when the payload names none and the tool can write files, the working tree's changed files), their new critical and high exposures, minus those already tested and those already carded in this clone. Returns the cards to show and the updated seen record."

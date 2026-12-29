@@ -1,7 +1,7 @@
 {
   "name": "bravos",
   "owner": {
-    "name": "BugB Technologies",
+    "name": "Bugb Technologies",
     "url": "https://www.bugb.io"
   },
   "description": "Security for the code your coding agent writes.",
@@ -10,7 +10,7 @@
       "name": "bravos",
       "source": "./copilot",
       "description": "Finds the risks in the code your agent writes, tests them on your own app, and holds a pull request that adds a risk nobody has named. The findings stay in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
-      "version": "1.41.0"
+      "version": "1.42.0"
     }
   ]
 }

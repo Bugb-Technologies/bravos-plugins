@@ -2,7 +2,7 @@
 import { cardLines, cardText } from './hook-card.mjs';
 import { realNearest, spawnSync } from './proc.mjs';
 import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { claimFile, logicalFile, touchedFiles } from './cards.mjs';
 import { moduleForFile, readLedger } from './ledger.mjs';
 import { adoptedRecords, allRecords, appWide, recordsForFile, ruleOfThreat } from './records.mjs';
@@ -51,6 +51,25 @@ export function writeSession(commonDir, sessionId, state) {
   } catch {
     return null;
   }
+}
+
+// @comment -- "Projects that share a git directory (the top level and a subfolder) share one session file. Its per-file keys (read, rules) are counted from the git top level, so a project's src/x is the top level's apps/web/src/x: scopeState gives one project its own keys, without its folder, and mergeScoped puts that project's answer back, so two projects never mistake each other's files and one project's answer never hides another's."
+/** A project's key prefix: its folder under the git top level, with a slash; '' for the top level itself. */
+export const keyPrefix = (top, root) => {
+  const rel = relative(top, root).split('\\').join('/');
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? `${rel}/` : '';
+};
+const KEYED = ['read', 'rules'];
+export function scopeState(state, prefix) {
+  if (!prefix) return state;
+  const out = { ...state };
+  for (const k of KEYED) out[k] = Object.fromEntries(Object.entries(state?.[k] ?? {}).filter(([f]) => f.startsWith(prefix)).map(([f, v]) => [f.slice(prefix.length), v]));
+  return out;
+}
+export function mergeScoped(whole, scoped, prefix) {
+  const out = { ...whole };
+  for (const k of KEYED) out[k] = { ...(whole?.[k] ?? {}), ...Object.fromEntries(Object.entries(scoped?.[k] ?? {}).map(([f, v]) => [`${prefix}${f}`, v])) };
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,11 +380,11 @@ export function uncoveredFiles(root, files, state, records = allRecords(root), l
   return { files: out, modules, state: { ...state, noRecord } };
 }
 
-// @comment -- "What the agent is told for a module without a record: the module, that the application's own record (SDR-0) still applies, and one offer to make in a line: draft a record after this change, or go on without one. A record holds only what was decided for this module, so the agent is told not to copy SDR-0's rules into one. It never blocks the task."
+// @comment -- "What the agent is told for a module without a record: the module, that the application's own record (SDR-0) still applies, and, only when the change itself makes a security decision, one offer to make in a line: draft a record after this change, or go on without one. A label or a layout change gets no word about records. A record holds only what was decided for this module, so the agent is told not to copy SDR-0's rules into one. It never blocks the task."
 export const moduleNudgeLine = (modules) => {
   const named = modules.map((m) => `${m.name} (${m.paths.join(', ')})`).join('; ');
-  return `${modules.length === 1 ? 'This edit is in a module' : 'This edit touches modules'} the module ledger (.guardlink/records/README.md) marks as making security decisions, with no security decision record yet: ${named}. The application's own record (SDR-0), where there is one, still applies here. Tell the person in one line and offer: draft a record for ${modules.length === 1 ? 'it' : 'them'} after this change (bravos-records), or go on without one. A record holds only what was decided for one module, so do not copy SDR-0's rules into it. Carry on with the task: this does not block it, and it is said once per module per session.`;
+  return `${modules.length === 1 ? 'This edit is in a module' : 'This edit touches modules'} the module ledger (.guardlink/records/README.md) marks as making security decisions, with no security decision record yet: ${named}. The application's own record (SDR-0), where there is one, still applies here. Only if this change itself decides who may do or see something, or how data is handled, tell the person in one line and offer: draft a record for ${modules.length === 1 ? 'it' : 'them'} after this change (bravos-records), or go on without one. For anything else (a label, a style, a layout, a refactor) say nothing about records. A record holds only what was decided for one module, so do not copy SDR-0's rules into it. Carry on with the task: this does not block it, and it is said once per module per session.`;
 };
 
 export const noRecordLine = (files) =>
-  `No security decision record covers ${files.join(', ')}, though ${files.length === 1 ? 'it carries' : 'they carry'} security claims. The application's own record (SDR-0), where there is one, still applies. Look for a written decision (docs/, the team's design documents); if there is none, tell the developer in one line and offer to draft a record (bravos-records), or to map the application's modules first (bravos records ledger propose) when there is no ledger. Carry on with the task: this does not block it.`;
+  `No security decision record covers ${files.join(', ')}, though ${files.length === 1 ? 'it carries' : 'they carry'} security claims. The application's own record (SDR-0), where there is one, still applies. Only if this change itself decides who may do or see something, or how data is handled, look for a written decision (docs/, the team's design documents); for anything else (a label, a style, a layout, a refactor) say nothing about records. If there is none, tell the developer in one line and offer to draft a record (bravos-records), or to map the application's modules first (bravos records ledger propose) when there is no ledger. Carry on with the task: this does not block it.`;

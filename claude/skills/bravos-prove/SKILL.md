@@ -48,7 +48,7 @@ description: "Prove a new or changed GuardLink claim, or replay it after a fix, 
 - The threat model says what the runs showed: each recorded outcome has its `@confirmed` or `@verified` line beside the claim (written by the replay, never by you), a risk a run showed that no claim covers is an `@exposes` with its `@audit` (bravos-annotate), and `guardlink validate .` and `guardlink lint .` are clean. The dashboard reads only the annotations, so a result that is not in them is not on it.
 - For each claim you reported its three states: open or mitigated, confirmed, refuted or untested, and verified or stale, plus what was not tested.
 - You rebuilt the dashboard from the code (`bravos dashboard`, run in the background): opened in their browser if it has not been opened this session, else with `--no-open` and its path given.
-- You ended with one recommended next step: fix a confirmed finding (name it and its file), recheck after a fix (bravos-recheck), or prove the next three untested exposures.
+- When the person asked for this, you ended with one recommended next step, in plain words and as something you will do on their yes, never a command to type: fix a confirmed finding (name it and its file), recheck after a fix (bravos-recheck), or prove the next three untested exposures.
 
 ## What it leaves for the next skill
 

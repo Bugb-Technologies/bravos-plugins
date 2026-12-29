@@ -1,8 +1,9 @@
 // @comment -- "bravos threat cards PostToolUse hook entry (Claude Code and Codex; Cursor postToolUse on Write; Grok Build in the terminal PostToolUse; Antigravity PostToolUse, delivered at its next PreInvocation with --deliver; opencode and omp through their plugins): after an edit, shows the developer a card for each new critical or high exposure no test has confirmed or refuted (hooks/lib/cards.mjs), gives the agent one line to raise it, logs it for bravos watch and, when the person turned it on, sends a desktop notification. Silent when BRAVOS_THREAT_CARDS=off, when the person switched cards off (bravos prefs set cards off), or when it is the plugin's copy in a repository that registers its own; the no-record nudge has its own switch (bravos prefs set nudge off). Always exits 0; a failure shows nothing."
+import { gitTopOf, judgingProjects, projectRootFrom } from './lib/project-root.mjs';
 import { colourTerminal } from './lib/hook-card.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { spawnSync } from './lib/proc.mjs';
+import { realNearest, spawnSync } from './lib/proc.mjs';
 import { fileURLToPath } from 'node:url';
 import { agentLine, decideCards, notify, readSeen, renderCard, targetRecorded, writeSeen } from './lib/cards.mjs';
 import { readPrefs, stateDir } from './lib/prefs.mjs';
@@ -14,7 +15,7 @@ import { notePresence } from './lib/presence.mjs';
 import { jobPrompt, takeJob } from './lib/inbox.mjs';
 import { decisionPromptLine, newDecisionChanges } from './lib/decision-changes.mjs';
 import { readLedger } from './lib/ledger.mjs';
-import { moduleNudgeLine, noRecordLine, readSession, realInput, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleHandover, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
+import { keyPrefix, mergeScoped, moduleNudgeLine, noRecordLine, readSession, realInput, scopeState, recordAgentLine, recordCardKey, renderRecordCard, ruleChanges, ruleHandover, ruleThreats, uncoveredFiles, writeSession } from './lib/record-guard.mjs';
 import { readBindingRecords } from './lib/records.mjs';
 import { readCoach } from './lib/coach.mjs';
 import { touchedFiles } from './lib/cards.mjs';
@@ -81,7 +82,8 @@ async function main() {
     n = normalize(asked, await readPayload(), process.env);
     const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: n.cwd || process.cwd(), encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
     // A folder git does not know is its own root when Bravos is set up in it (.guardlink there); its seen cards live under the Bravos home.
-    const root = top.status === 0 ? top.stdout.trim() : plainRoot(n.cwd || process.cwd());
+    // A project set up in a subfolder of its repository (apps/web) is its own root, from any folder inside it (hooks/lib/project-root.mjs).
+    const root = projectRootFrom(n.cwd || process.cwd()) ?? (top.status === 0 ? top.stdout.trim() : plainRoot(n.cwd || process.cwd()));
     if (!root) throw new Error('not a Bravos folder');
     commonDir = stateDir(root);
     if (deferToRepo(root)) throw new Error('repo copy');
@@ -97,7 +99,11 @@ async function main() {
       process.exit(0);
     }
     // Cursor and Grok Build also run another agent's registration; where they have their own, that one answers.
-    if (runnerHasOwn(root, 'cards', asked, n.runner)) throw new Error('the agent runs its own');
+    // Quiet only when every judging project registers the runner's own cards: they also hand over the outer project's record rules, which a nested settings file must not silence.
+    const realRoot = realNearest(root);
+    const gitTop = gitTopOf(root);
+    const outer = gitTop ? judgingProjects([n.cwd || root, root], process.env).filter((d) => d !== realRoot) : [];
+    if ([root, ...outer].every((r) => runnerHasOwn(r, 'cards', asked, n.runner))) throw new Error('the agent runs its own');
     const payload = { tool_name: n.toolName, tool_input: n.toolInput, session_id: n.sessionId };
     const prefs = readPrefs(commonDir);
     // Cards switched off show no card; the no-record nudge (its own switch) still speaks.
@@ -116,18 +122,29 @@ async function main() {
       const adopted = records.filter((r) => r.state === 'adopted');
       // @comment -- "After a shell call, the files it changed are the covered files whose content differs from the last look (taken before the call by the record guard, or after the last edit or shell call), since a command does not say what it writes. The first look in a repository only records the baseline. After an edit, the look is refreshed, so the edit is never taken for the shell's."
       const viaShell = isShellTool(payload.tool_name) && shellCommandOf(payload.tool_input) !== null;
-      // The shell fast path's literals follow the records as they change (a record adopted, a path added).
-      writeFastPath(commonDir, adopted);
-      let files = [];
-      if (viaShell) {
-        const before = adopted.length ? readWatch(commonDir) : null;
-        const now = adopted.length ? snapshot(root, adopted) : null;
-        if (now) writeWatch(commonDir, now);
-        files = before && now ? changedFiles(before, now) : [];
-      } else files = touchedFiles(root, realInput(payload.tool_input));
-      if (adopted.length && !cardsOff) {
-        recordCards = ruleChanges(root, files, ruleThreats(root, adopted)).filter((c) => !seen[recordCardKey(c)]);
-        for (const c of recordCards) seen[recordCardKey(c)] = new Date().toISOString();
+      // @comment -- "Every judging project is checked after the call, not only the one the agent works in: where the top level and a subfolder are both set up, the outer project's covered files changed by a shell call or an edit get its cards and its rules too. Each project keeps its own fast-path literals and its own last look (shell-writes.mjs), so one project never overwrites or is compared with another's."
+      const judged = [{ root, records, adopted }, ...outer.map((d) => {
+        const b = readBindingRecords(d);
+        const rs = b.error ? [] : b.records;
+        return { root: d, records: rs, adopted: rs.filter((r) => r.state === 'adopted') };
+      })];
+      const look = (j) => {
+        // The shell fast path's literals follow the records as they change (a record adopted, a path added).
+        writeFastPath(commonDir, j.adopted, j.root);
+        if (!viaShell) return touchedFiles(j.root, realInput(payload.tool_input));
+        const before = j.adopted.length ? readWatch(commonDir, j.root) : null;
+        const now = j.adopted.length ? snapshot(j.root, j.adopted) : null;
+        if (now) writeWatch(commonDir, now, j.root);
+        return before && now ? changedFiles(before, now) : [];
+      };
+      for (const j of judged) j.files = look(j);
+      const files = judged[0].files;
+      if (!cardsOff) {
+        for (const j of judged.filter((x) => x.adopted.length)) {
+          const fresh = ruleChanges(j.root, j.files, ruleThreats(j.root, j.adopted)).filter((c) => !seen[recordCardKey(c)]);
+          for (const c of fresh) seen[recordCardKey(c)] = new Date().toISOString();
+          recordCards.push(...fresh);
+        }
       }
       // The no-record nudge speaks from the first session: no adopted record is needed, only the person not having switched it off.
       const session = typeof payload.session_id === 'string' ? payload.session_id : null;
@@ -150,17 +167,21 @@ async function main() {
         }
       }
       // @comment -- "After every edit of a covered file, the enforced rules that bind it, for the agent to check its change against (ruleHandover), once per file per turn: a turn is one prompt where the agent has a prompt hook (the coach counts them), else a quarter of an hour. Not a card and not switched off with cards: it is how a rule keeps being checked after the first edit."
-      if (adopted.length) {
-        const coach = session ? readCoach(commonDir, session) : null;
-        const turn = coach ? `p${coach.prompts}` : `t${Math.floor(Date.now() / 900000)}`;
-        const h = ruleHandover({ files, records, state, turn: session ? turn : null, via: viaShell ? 'shell' : 'edit' });
+      // Each project's rules, with its session keys counted from the git top level (record-guard.mjs scopeState).
+      const coach = session ? readCoach(commonDir, session) : null;
+      const turn = coach ? `p${coach.prompts}` : `t${Math.floor(Date.now() / 900000)}`;
+      const notes = [];
+      for (const j of judged.filter((x) => x.adopted.length)) {
+        const prefix = gitTop ? keyPrefix(gitTop, realNearest(j.root)) : '';
+        const h = ruleHandover({ files: j.files, records: j.records, state: scopeState(state, prefix), turn: session ? turn : null, via: viaShell ? 'shell' : 'edit' });
         if (h.text) {
-          ruleNote = h.text;
-          state = h.state;
+          notes.push(h.text);
+          state = mergeScoped(state, h.state, prefix);
           dirty = true;
         }
       }
-      if (!viaShell && adopted.length && files.length) writeWatch(commonDir, snapshot(root, adopted));
+      if (notes.length) ruleNote = notes.join('\n\n');
+      for (const j of judged) if (!viaShell && j.adopted.length && j.files.length) writeWatch(commonDir, snapshot(j.root, j.adopted), j.root);
       // The nudge speaks only when its once-per-session mark was saved, as before; the rules are short enough to repeat.
       if (session && dirty && !writeSession(commonDir, session, state)) recordNote = '';
     } catch {

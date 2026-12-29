@@ -1,5 +1,6 @@
 // @comment -- "Decision changes: the one check that says when a change may need a security decision record (an SDR) that the records do not hold yet, used after an edit (the cards hook, once per record or module per session) and over a whole branch (bravos records audit --base). It compares each changed file with a base (HEAD after an edit, the merge base for a branch) and reads only what Bravos already knows, never a framework, a table or a module by name: new threat-model claims about data, flows and trust boundaries (@handles, @flows, @boundary), new code that decides access or reaches outside (the module proposal's own signal), and new code in a feature folder no ledger row and no record covers. Each change is aimed at a target: amend the record that covers the file, a ledger module marked optional that now decides something, a new module, or code no module owns (with the records that name the same asset). It decides nothing: the agent asks the person, and only a person's words become a rule. Reads the repository and git only; never throws."
 import { spawnSync } from './proc.mjs';
+import { atRev } from './git-paths.mjs';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { logicalFile } from './cards.mjs';
@@ -47,14 +48,14 @@ function readNow(root, rel) {
 /** A file's text at a git revision, or null when the revision does not hold it (a new file). */
 function readAt(root, base, rel) {
   if (!base) return null;
-  const r = spawnSync('git', ['show', `${base}:${rel}`], { cwd: root, encoding: 'utf8', timeout: 3000, maxBuffer: MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = spawnSync('git', ['show', atRev(base, rel)], { cwd: root, encoding: 'utf8', timeout: 3000, maxBuffer: MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'] });
   return r.status === 0 ? r.stdout : null;
 }
 
 /** Whether a folder exists at a git revision. */
 function dirAt(root, base, dir) {
   if (!base) return false;
-  const r = spawnSync('git', ['cat-file', '-e', `${base}:${dir}`], { cwd: root, timeout: 3000, stdio: 'ignore' });
+  const r = spawnSync('git', ['cat-file', '-e', atRev(base, dir)], { cwd: root, timeout: 3000, stdio: 'ignore' });
   return r.status === 0;
 }
 

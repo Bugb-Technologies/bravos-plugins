@@ -71,7 +71,7 @@ function sinceSegs(f) {
   return cat(signed(s.open), S(' open  ', C.q), signed(s.untested), S(' untested  ', C.q), S(`${s.covFrom}→${s.covTo}%`, C.w));
 }
 function threatSegs(f) {
-  if (f.open === 0) return cat(S('none open', C.g, { bold: true }), S(` · ${f.conf} confirmed`, C.q));
+  if (f.open === 0) return cat(S('none open', C.g, { bold: true }), S(` · ${f.conf} confirmed`, C.q), f.untested ? S(` · ${f.untested} untested`, C.w) : []);
   return cat(S(f.open + ' open', C.w), S(' · ', C.q), S(f.crit + ' critical', f.crit ? C.r : C.q, { bold: !!f.crit }), S(' · ' + f.conf + ' confirmed', f.conf ? C.r : C.q, { bold: !!f.conf }));
 }
 function grid(f) {
@@ -279,7 +279,7 @@ export function plainGrid(f, kind) {
     k(moodKey.length > 9 ? moodKey + ' ' : moodKey, mood),
     '',
     k('COVERAGE', covBar),
-    k('THREATS', f.open === 0 ? `none open · ${f.conf} confirmed` : `${f.open} open · ${f.crit} critical · ${f.conf} confirmed · ${f.untested} untested`),
+    k('THREATS', f.open === 0 ? `none open · ${f.conf} confirmed${f.untested ? ` · ${f.untested} untested` : ''}` : `${f.open} open · ${f.crit} critical · ${f.conf} confirmed · ${f.untested} untested`),
     ...(f.confIds.length ? [k('', f.confIds.slice(0, 2).map((x) => `! ${x} confirmed`).join('   '))] : []),
     ...(f.critIds.length ? [k('', f.critIds.slice(0, 3).map((x) => `! ${x}`).join('   ') + '   (critical)')] : []),
     k('SINCE', since),
