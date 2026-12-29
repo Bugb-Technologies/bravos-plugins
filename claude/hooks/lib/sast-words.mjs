@@ -342,6 +342,7 @@ export const SAST_WORDS = Object.freeze({
   evidence: {
     confirmed: 'A test on {date} showed it is real.',
     confirmedUndated: 'A test showed it is real.',
+    confirmedByHand: 'The code marks its threat @confirmed, but no test result is on record.',
     shownSafe: 'A test on {date} showed it is safe.',
     protected: 'Our code checks the input before the risky step, and the threat model names that check.',
     staleSafe: 'A test on {date} showed it is safe, but {what} changed since: test again.',

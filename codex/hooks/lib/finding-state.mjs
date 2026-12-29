@@ -194,7 +194,7 @@ export function findingStates(root, { ledger = null, env = process.env, run = la
       const why = ev ? cut(evidenceReason(ev) ?? '', CUT.reason) : '';
       if (ev) {
         // A code finding: the evidence reader decides, and a stale result says test again, with what changed.
-        if (ev.state === 'confirmed') { state = 'confirmed'; detail = designed ? `${why} A decision record makes it by design (${designed.label}), so its guard is broken.` : why; }
+        if (ev.state === 'confirmed') { state = 'confirmed'; detail = designed ? `${why} A decision record makes it by design (${designed.label}), so its guard is ${ev.source === 'ledger' && !rec?.outcome ? 'in doubt' : 'broken'}.` : why; }
         else if (designed) { state = 'by-design'; detail = designed.label; }
         else if (ev.state === 'shown_safe_by_test') { state = 'not-exploitable'; const n = named(); detail = `${why}${n.length ? ` The threat model's control for it: ${n.join(', ')}.` : ''}`; }
         else if (ev.state === 'protected') { state = 'protected'; detail = why; }
@@ -203,7 +203,12 @@ export function findingStates(root, { ledger = null, env = process.env, run = la
         else { state = 'new'; if (ev.stale) testAgain += 1; detail = ev.stale ? why : ev.ambiguous || ambiguous ? 'joined to more than one claim on its asset and threat, so its own test is not known' : t.link ? 'in the threat model, not tested yet' : t.reach === 'unknown' ? 'not in the threat model yet; reach not known' : 'not in the threat model yet'; }
       }
       // Its own claim's Confirmed wins over By design: a by-design guard that a test broke is a real bug (the 1.27.0 gate's rule).
-      else if (rec?.state === 'confirmed') { state = 'confirmed'; detail = designed ? `a test reproduced it, though a decision record makes it by design (${designed.label}): its guard is broken` : 'a test reproduced it'; }
+      else if (rec?.state === 'confirmed') {
+        state = 'confirmed';
+        // With no outcome of its own, the record comes from an @confirmed line someone wrote: nothing on record reproduced it.
+        const how = rec.outcome ? 'a test reproduced it' : 'marked @confirmed in the code, with no test result on record';
+        detail = designed ? `${how}, though a decision record makes it by design (${designed.label}): its guard is ${rec.outcome ? 'broken' : 'in doubt'}` : how;
+      }
       else if (rec?.state === 'retest') { state = 'confirmed'; detail = 'confirmed before; the code changed since, so replay it'; }
       else if (designed) { state = 'by-design'; detail = designed.label; }
       else if (rec?.state === 'refuted') {

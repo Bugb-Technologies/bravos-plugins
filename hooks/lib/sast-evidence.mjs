@@ -44,12 +44,12 @@ export function claimRecords(link, ledger, model) {
   return pair.length === 1 ? { recs: pair, ambiguous: false } : { recs: [], ambiguous: pair.length > 1 };
 }
 
-// @comment -- "The decision from a claim's ledger records, for a report with no evidence of its own: any confirmed record is confirmed; a result GuardLink marks for retest (the code under it changed) is open, to test again; every record refuted is shown safe only when test-result.mjs counts it (a Bravos receipt, the tested class in the claim's CWE family, a real date, nothing changed since by git), else open with its reason; anything else is open."
+// @comment -- "The decision from a claim's ledger records, for a report with no evidence of its own: any confirmed record is confirmed (one with no outcome of its own comes from an @confirmed line someone wrote, and its reason says no test is on record); a result GuardLink marks for retest (the code under it changed) is open, to test again; every record refuted is shown safe only when test-result.mjs counts it (a Bravos receipt, the tested class in the claim's CWE family, a real date, nothing changed since by git), else open with its reason; anything else is open."
 export function ledgerDecision(recs, { changes, now = Date.now(), file = null, cwes = [], threat = null } = {}) {
   if (!recs.length) return null;
   const test = (r) => ({ outcome: r?.outcome?.outcome ?? r?.state ?? null, at: outcomeAt(r), by: outcomeBy(r) });
   const confirmed = recs.find((r) => r?.state === 'confirmed');
-  if (confirmed) return { state: 'confirmed', reason: outcomeAt(confirmed) ? fill(W.confirmed, { date: day(outcomeAt(confirmed)) }) : W.confirmedUndated, at: outcomeAt(confirmed), stale: null, test: test(confirmed) };
+  if (confirmed) return { state: 'confirmed', reason: !confirmed.outcome ? W.confirmedByHand : outcomeAt(confirmed) ? fill(W.confirmed, { date: day(outcomeAt(confirmed)) }) : W.confirmedUndated, at: outcomeAt(confirmed), stale: null, test: test(confirmed) };
   const retest = recs.find((r) => r?.state === 'retest' || r?.expired === true);
   if (retest) {
     const prev = retest?.previous?.outcome ?? retest?.outcome?.outcome ?? null;

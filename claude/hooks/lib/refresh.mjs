@@ -77,15 +77,16 @@ export function writeDevice(env, record) {
   return file;
 }
 
-/** Writes the licence token to $BRAVOS_HOME/licence.jwt, 0600. */
+/** Writes the licence token to $BRAVOS_HOME/licence.jwt, 0600. A new licence answers an earlier refusal, so its note goes. */
 export function writeLicence(env, token) {
   const file = licencePath(env);
   if (!file) throw new Error('no home directory: set BRAVOS_HOME');
   writePrivate(file, token.trim() + '\n');
+  forgetNote(env);
   return file;
 }
 
-// @comment -- "Removes this machine's licence and device record (licence.jwt and device.json under $BRAVOS_HOME), the local half of a logout or a revocation. Only those two files: a licence kept elsewhere, or in the environment, is the person's own and is left alone."
+// @comment -- "Removes this machine's licence and device record (licence.jwt and device.json under $BRAVOS_HOME), the local half of a logout or a revocation. Only those two files, and the note of an earlier refusal, which was about them: a licence kept elsewhere, or in the environment, is the person's own and is left alone."
 export function forgetDevice(env = process.env) {
   const removed = [];
   for (const file of [licencePath(env), devicePath(env)]) {
@@ -97,6 +98,7 @@ export function forgetDevice(env = process.env) {
       /* already gone */
     }
   }
+  forgetNote(env);
   return removed;
 }
 
@@ -241,12 +243,12 @@ export async function refreshIfDue(env = process.env, opts = {}) {
       writeLicence(env, fresh);
       const did = claimsOf(fresh)?.did;
       writeDevice(env, { origin: device.origin, device_id: isDeviceId(did) ? did : device.device_id, device_secret: device.device_secret });
-      forgetNote(env);
       return { outcome: 'refreshed', expiresAt: nv.expiresAt };
     }
     if (r.status === 401 || (r.status === 403 && REVOKED_ERRORS.includes(error))) {
       const why = r.status === 401 ? 'invalid_device' : error;
       forgetDevice(env);
+      // After forgetDevice, which drops the note of an earlier refusal.
       rememberNote(env, 'revoked', revokedNote(why), now);
       return { outcome: 'revoked', reason: why, note: revokedNote(why) };
     }
