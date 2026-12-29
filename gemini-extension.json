@@ -1,6 +1,6 @@
 {
   "name": "bravos",
-  "version": "1.43.0",
+  "version": "1.43.1",
   "description": "Finds the risks in the code your agent writes, tests them on your own app, and holds a pull request that adds a risk nobody has named. The findings stay in your repository. Needs the bravos CLI: npm install -g @bugb-technologies/bravos.",
   "contextFileName": "GEMINI.md",
   "mcpServers": {
