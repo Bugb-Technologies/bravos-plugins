@@ -28,7 +28,7 @@ description: "Keep findings from going stale after code changes: list the claims
 ## Never
 
 - Re-lock a stale claim with `guardlink verify --stale` or `--all` in bulk; each re-lock asserts a control still holds, so it needs the code read first.
-- Remove or edit a `@confirmed` line; after a replay shows the exploit no longer works, the human removes it.
+- Remove or edit a `@confirmed` line. When the kit that wrote it runs again unchanged and the attack is refused, the replay replaces it with `@verified` itself; one a person or another kit wrote stays for the human to remove.
 - Call a fix verified because the code changed, because a scan found nothing, or because a run was killed or refused.
 - Replay against a host off this machine that `.guardlink/scope.yaml` does not list, or without the human's typed authorization when it is not loopback.
 - Write `@accepts` or `@entitles`.

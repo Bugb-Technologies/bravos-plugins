@@ -1,7 +1,7 @@
-// @comment -- "Keeps a per-machine (device) licence current: the account portal issues each `bravos account activate` a short-lived token for (account, person, machine) carrying non-critical `uid`/`did` claims, and the device code from that pairing becomes this machine's refresh secret, kept in $BRAVOS_HOME/device.json (0600). refreshIfDue() trades the secret for a fresh token at the portal origin recorded at activation, once less than half the token's term is left (or it has expired, or the file is missing), verifies the new token with the same offline verifier before writing it, and fails OPEN on a network error, a timeout or a 5xx — the held token keeps working for whatever term it has. A refusal that means the machine is no longer licensed (401 invalid_device; 403 device_revoked, licence_unassigned, account_unavailable) removes the token and the device file, so the machine is back on Free and says why. A token supplied through BRAVOS_LICENCE / BRAVOS_LICENSE (CI) is never refreshed. Dependency-free (node:fs and the global fetch) so the session hook and the CLI share this one implementation."
+// @comment -- "Keeps a per-machine (device) licence current: the account portal issues each `bravos account activate` a short-lived token for (account, person, machine) carrying non-critical `uid`/`did` claims, and the device code from that pairing becomes this machine's refresh secret, kept in $BRAVOS_HOME/device.json (0600). refreshIfDue() trades the secret for a fresh token at the portal origin recorded at activation, once less than half the token's term is left (or it has expired, or the file is missing), verifies the new token with the same offline verifier before writing it, and fails OPEN on a network error, a timeout or a 5xx — the held token keeps working for whatever term it has. A refusal that means the machine is no longer licensed (401 invalid_device; 403 device_revoked, licence_unassigned, account_unavailable) removes the token and the device file, so the machine is back on Free and says why. A plan that is over (402 with ended: true) removes the token and keeps the device file, so the machine is back on Free and comes back by itself when a plan runs again. A licence installed from a file is asked about too (checkFileLicenceIfDue). A token supplied through BRAVOS_LICENCE / BRAVOS_LICENSE (CI) is never refreshed. Dependency-free (node:fs and the global fetch) so the session hook and the CLI share this one implementation."
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACCOUNT_LICENCES, ACCOUNT_ORIGIN, ACCOUNT_UPGRADE, LICENCE_ENV, LICENCE_ENV_ALT, LICENCE_FILES, bravosHome, verify } from './licence.mjs';
+import { ACCOUNT_LICENCES, ACCOUNT_ORIGIN, ACCOUNT_UPGRADE, LICENCE_ENV, LICENCE_ENV_ALT, LICENCE_FILES, bravosHome, find, verify } from './licence.mjs';
 import { machineFingerprint } from './machine.mjs';
 
 export const DEVICE_FILE = 'device.json';
@@ -12,6 +12,10 @@ export const TRIAL_PATH = '/api/v1/cli/licence/trial';
 /** How often a trial licence asks whether its team's trial still runs. */
 export const TRIAL_CHECK_SECONDS = 6 * 3600;
 export const TRIAL_CHECK_FILE = 'trial-check.json';
+export const LICENCE_STATUS_PATH = '/api/v1/cli/licence/status';
+/** How often a licence installed from a file asks whether the plan behind it still runs, whatever the last answer was. */
+export const LICENCE_CHECK_SECONDS = 6 * 3600;
+export const LICENCE_CHECK_FILE = 'licence-check.json';
 export const REFRESH_TIMEOUT_MS = 5000;
 /** After a refresh that could not reach the portal, an unforced refresh waits this long before trying again. */
 export const RETRY_AFTER_FAILURE_SECONDS = 15 * 60;
@@ -169,6 +173,13 @@ const readToken = (file) => {
   }
 };
 
+/** What to tell the person when their team's plan is over: a signed-in machine comes back by itself, a file does not. */
+export function planEndedNote(upgrade = ACCOUNT_UPGRADE, kind = 'device') {
+  return kind === 'file'
+    ? `Your team's plan has ended, so the licence file on this machine was removed and it is back on Free. Choose a plan at ${upgrade}, then run bravos account activate.`
+    : `Your team's plan has ended, so this machine is back on Free. Choose a plan at ${upgrade}. When a plan runs again, bravos account status brings this machine back.`;
+}
+
 /** What to tell the person when the portal says this machine is no longer licensed. */
 export function revokedNote(error) {
   if (error === 'licence_unassigned') return `You no longer hold a licence on your team's account, so this machine is back on Free. Ask an owner or admin for a licence (${ACCOUNT_LICENCES}), then run bravos account activate.`;
@@ -179,7 +190,7 @@ export function revokedNote(error) {
 
 const sameOriginLink = (link, origin, fallback) => (typeof link === 'string' && link.startsWith(origin + '/') ? link : fallback);
 
-// @comment -- "The refresh itself: POST <origin>/api/v1/cli/licence/refresh with the device secret as a bearer, to the origin stored at activation and nowhere else, under a timeout. Outcomes: skipped (no device file, an environment token, BRAVOS_NO_FETCH or BRAVOS_REFRESH=off, or not a device token), fresh (not due), refreshed (a new token verified and written), kept (fail-open: no answer, a 5xx, a 429, or an answer that did not verify — the held token stays), lapsed (402: the plan ended; the token runs out on its own), revoked (the licence and device file are removed). Never throws."
+// @comment -- "The refresh itself: POST <origin>/api/v1/cli/licence/refresh with the device secret as a bearer, to the origin stored at activation and nowhere else, under a timeout. Outcomes: skipped (no device file, an environment token, BRAVOS_NO_FETCH or BRAVOS_REFRESH=off, or not a device token), fresh (not due), refreshed (a new token verified and written), kept (fail-open: no answer, a 5xx, a 429, or an answer that did not verify — the held token stays), lapsed (402: no plan runs just now, for example a card being retried; the token runs out on its own), revoked (the licence and device file are removed; for a plan that is over, 402 with ended: true, the licence only). Never throws."
 export async function refreshIfDue(env = process.env, opts = {}) {
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const f = opts.fetch ?? globalThis.fetch;
@@ -190,14 +201,15 @@ export async function refreshIfDue(env = process.env, opts = {}) {
     const device = readDevice(env);
     // A TRIAL LICENCE HAS NO DEVICE RECORD: the team's trial is one licence for the
     // account. It is not renewed; it only asks whether the trial still runs.
-    if (!device) return await checkTrialIfDue(env, { ...opts, now, fetch: f, force });
+    // Nor has a licence installed from a file, which asks the same about the plan.
+    if (!device) return await checkAccountLicenceIfDue(env, { ...opts, now, fetch: f, force });
     const file = licencePath(env);
     const token = file ? readToken(file) : null;
     if (token) {
       const v = verify(token);
       const claims = v.state === 'invalid' ? null : claimsOf(token);
-      // A licence that is not a device token (an import, a trial) is not this refresh's to replace.
-      if (claims && typeof claims.did !== 'string') return { outcome: 'skipped', reason: 'not-a-device-token' };
+      // A licence that is not a device token (an import, a trial) is not this refresh's to replace: it has its own question.
+      if (claims && typeof claims.did !== 'string') return await checkAccountLicenceIfDue(env, { ...opts, now, fetch: f, force });
       if (!force && v.state !== 'invalid' && !refreshDue(v, now)) return { outcome: 'fresh' };
     }
     if (!force && device.refresh_failed_at !== null && now - device.refresh_failed_at < RETRY_AFTER_FAILURE_SECONDS) return { outcome: 'kept', reason: 'backing-off' };
@@ -254,7 +266,20 @@ export async function refreshIfDue(env = process.env, opts = {}) {
     }
     if (r.status === 402) {
       const upgrade = sameOriginLink(body?.upgrade, device.origin, ACCOUNT_UPGRADE);
-      const lapsed = `Your team's plan has ended, so this machine's licence will not be renewed. Choose a plan at ${upgrade}.`;
+      // Only the portal's own word that the plan is over ends it here. A failed card or a late renewal is a 402 without it.
+      if (error === 'licence_required' && body.ended === true) {
+        const ended = planEndedNote(upgrade);
+        if (token) {
+          rmSync(file, { force: true });
+          rememberNote(env, 'revoked', ended, now);
+        }
+        // device.json stays: the machine is still signed in, and asks again after the backoff.
+        keep('plan_ended');
+        // A licence file left from before this machine was signed in would take over: it answers to the same plan.
+        await checkFileLicenceIfDue(env, { ...opts, now, fetch: f, force: true });
+        return { outcome: 'revoked', reason: 'plan_ended', note: ended };
+      }
+      const lapsed = `Your team's plan is not active right now, so this machine's licence was not renewed. Check the plan at ${upgrade}.`;
       rememberNote(env, 'lapsed', lapsed, now);
       return { outcome: 'lapsed', reason: 'licence_required', note: lapsed };
     }
@@ -264,12 +289,19 @@ export async function refreshIfDue(env = process.env, opts = {}) {
   }
 }
 
-const trialCheckPath = (env) => {
-  const home = bravosHome(env);
-  return home ? join(home, TRIAL_CHECK_FILE) : null;
-};
+/** The licence on a machine with no device token in force: a team trial asks about the trial, a file about the plan. */
+async function checkAccountLicenceIfDue(env, opts) {
+  const trial = await checkTrialIfDue(env, opts);
+  return trial.reason === 'no-device' ? await checkFileLicenceIfDue(env, opts) : trial;
+}
 
-/** The portal origin for a trial check: BRAVOS_ACCOUNT_ORIGIN when it is a plain origin (a local portal), else the account portal. */
+const checkPath = (env, name) => {
+  const home = bravosHome(env);
+  return home ? join(home, name) : null;
+};
+const trialCheckPath = (env) => checkPath(env, TRIAL_CHECK_FILE);
+
+/** The portal origin for a check of a licence with no device record: BRAVOS_ACCOUNT_ORIGIN when it is a plain origin (a local portal), else the account portal. */
 const trialOrigin = (env) => {
   const raw = (env.BRAVOS_ACCOUNT_ORIGIN || '').trim();
   return /^https?:\/\/[^/\s]+$/.test(raw) ? raw : ACCOUNT_ORIGIN;
@@ -344,5 +376,72 @@ export async function checkTrialIfDue(env = process.env, opts = {}) {
     return { outcome: 'kept', reason: `http-${r.status}` };
   } catch (e) {
     return { outcome: 'kept', reason: e && e.message ? e.message : 'error' };
+  }
+}
+
+/** An account-wide licence installed from a file: not a machine's, a CI job's or a trial's, each of which has its own check. */
+export const isAccountFile = (claims) => !!claims && typeof claims.did !== 'string' && typeof claims.cid !== 'string' && !claims.trial;
+
+// @comment -- "For a licence installed from a file (one licence for the whole account, dated up to a year ahead, with no device record): at most every LICENCE_CHECK_SECONDS, POST <portal>/api/v1/cli/licence/status with that licence as the bearer and ask whether the plan behind it still runs. 402 licence_required with ended: true, or 403 account_unavailable, removes that one file and says why; anything else, no answer or a timeout keeps it, so a machine that is offline works as before. The time is written before the answer is known, so a firewalled machine waits for one timeout every few hours and not at every session start. A licence from the environment is never asked about. Never throws."
+// @exposes #licence-refresh to #token-disclosure [low] cwe:CWE-200 -- "The licence file is sent to ask about its plan. Technical: Entry: checkFileLicenceIfDue() at session start and bravos account status. Input: the licence file and env.BRAVOS_ACCOUNT_ORIGIN. Sink: fetch(trialOrigin(env) + LICENCE_STATUS_PATH) with the licence as the Authorization bearer. Absent control: an origin taken from the environment unchecked would send the licence to any host."
+// @mitigates #licence-refresh against #token-disclosure using #fixed-origin -- "trialOrigin(): the account portal, or BRAVOS_ACCOUNT_ORIGIN only when it is a plain http(s) origin; no proxy is read and the request has a timeout"
+export async function checkFileLicenceIfDue(env = process.env, opts = {}) {
+  const now = opts.now ?? Math.floor(Date.now() / 1000);
+  const f = opts.fetch ?? globalThis.fetch;
+  let removed = null;
+  try {
+    const stamp = checkPath(env, LICENCE_CHECK_FILE);
+    if (!opts.force && stamp) {
+      try {
+        const at = JSON.parse(readFileSync(stamp, 'utf8'))?.at;
+        if (typeof at === 'number' && now - at < LICENCE_CHECK_SECONDS && at <= now + 60) return { outcome: 'skipped', reason: 'licence-checked' };
+      } catch {
+        /* never checked */
+      }
+    }
+    // Removing one file can uncover another (license.jwt, ~/.bugb), which answers to its own account's plan.
+    for (let i = 0; i < 12; i++) {
+      const { token, source } = find(env, now);
+      if (!token || source.startsWith('$')) break;
+      const v = verify(token);
+      if (v.state === 'invalid' || !isAccountFile(claimsOf(token))) break;
+      if (i === 0 && stamp) {
+        try {
+          writePrivate(stamp, JSON.stringify({ at: now }) + '\n');
+        } catch {
+          /* the stamp only spaces the checks */
+        }
+      }
+      let r;
+      let body = null;
+      try {
+        r = await f(`${trialOrigin(env)}${LICENCE_STATUS_PATH}`, {
+          method: 'POST',
+          headers: { 'User-Agent': opts.userAgent ?? 'bravos-cli', Accept: 'application/json', Authorization: `Bearer ${token.trim()}` },
+          signal: AbortSignal.timeout(opts.timeoutMs ?? REFRESH_TIMEOUT_MS),
+        });
+      } catch {
+        return removed ?? { outcome: 'kept', reason: 'unreachable' };
+      }
+      try {
+        body = await r.json();
+      } catch {
+        body = null;
+      }
+      const ended = r.status === 402 && body?.error === 'licence_required' && body.ended === true;
+      const refused = r.status === 403 && body?.error === 'account_unavailable';
+      if (!ended && !refused) {
+        if (removed) return removed;
+        if (r.status !== 200) return { outcome: 'kept', reason: `http-${r.status}` };
+        return body?.running === false ? { outcome: 'kept', reason: 'plan-not-active' } : { outcome: 'fresh', reason: 'plan-running' };
+      }
+      rmSync(source);
+      const note = ended ? planEndedNote(sameOriginLink(body.upgrade, trialOrigin(env), ACCOUNT_UPGRADE), 'file') : revokedNote('account_unavailable');
+      rememberNote(env, 'revoked', note, now);
+      removed = { outcome: 'revoked', reason: ended ? 'plan_ended' : 'account_unavailable', note };
+    }
+    return removed ?? { outcome: 'skipped', reason: 'no-device' };
+  } catch (e) {
+    return removed ?? { outcome: 'kept', reason: e && e.message ? e.message : 'error' };
   }
 }
