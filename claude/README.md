@@ -6,7 +6,7 @@ Bravos finds the risks in the code your agent writes, tests them on your own app
 holds a pull request that adds a risk nobody has named. These plugins bring it into the
 agent you already use. There is also a [Bravos app for Mac and Linux](https://www.bugb.io/download).
 
-This is Bravos 1.44.0. Each plugin carries the same 20
+This is Bravos 1.44.1. Each plugin carries the same 20
 skills and the guardlink MCP registration. The plugin ships hook scripts where
 supported; the session-start briefing loads by itself where the agent supports it. In Claude Code, Codex and Antigravity the plugin also
 reads a security decision record before the first edit to the code it covers, and
